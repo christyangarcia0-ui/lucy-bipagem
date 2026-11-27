@@ -108,12 +108,17 @@
   // O leitor ve o mesmo QR varias vezes por segundo enquanto a camera esta
   // parada nele: o aviso de "repetido" so vale depois disto.
   var SILENCIO_MS = 2500;
-  // A guarda e POR BIPAGEM: a Lucy abre a pagina com ?s=<id> a cada
-  // `bipar braspress`. Assim a lista de ontem nao reaparece hoje, e a de hoje
-  // sobrevive a fechar a pagina sem querer.
+  // A guarda e POR BIPAGEM E POR DIA: a URL do teclado traz ?s=<id> - o da
+  // bipagem aberta, ou o da PROXIMA (o teclado e fixo; o primeiro Enviar abre
+  // a bipagem com este id). A Lucy troca o id quando a bipagem acaba, e o dia
+  // entra na chave porque o teclado fica no celular de um dia pro outro.
+  // Assim a lista de ontem nao reaparece hoje, e a de hoje sobrevive a fechar
+  // a pagina sem querer.
   var sessao = (new URLSearchParams(location.search).get("s") || "sem-sessao")
     .replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "sem-sessao";
-  var GUARDA = "bipagem-lucy-v1:" + sessao;
+  var hoje = new Date();
+  var dia = hoje.getFullYear() + "-" + (hoje.getMonth() + 1) + "-" + hoje.getDate();
+  var GUARDA = "bipagem-lucy-v1:" + sessao + ":" + dia;
 
   var tg = window.Telegram && window.Telegram.WebApp;
   var lidos = [];          // [{numero, origem: "qr" | "digitado"}], ainda nao enviados
@@ -170,7 +175,7 @@
 
   function pacote() {
     return JSON.stringify({
-      tipo: "bipagem", v: 1,
+      tipo: "bipagem", v: 1, s: sessao,
       numeros: lidos.filter(function (l) { return l.origem === "qr"; })
                     .map(function (l) { return l.numero; }),
       digitados: lidos.filter(function (l) { return l.origem === "digitado"; })
