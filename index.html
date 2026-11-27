@@ -45,6 +45,9 @@
     font: 16px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { padding: 16px; max-width: 560px; margin: 0 auto; }
   h1 { font-size: 20px; margin: 0 0 4px; }
+  .topo { display: flex; align-items: center; justify-content: space-between; }
+  .som { background: var(--cartao); color: var(--texto); font-size: 20px;
+    width: 44px; height: 44px; padding: 0; }
   .sub { color: var(--apagado); font-size: 14px; margin: 0 0 16px; }
   .contador { font-size: 56px; font-weight: 700; line-height: 1; text-align: center;
     margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
@@ -72,7 +75,10 @@
 </head>
 <body>
 <main id="app" hidden>
-  <h1>Bipagem</h1>
+  <div class="topo">
+    <h1>Bipagem</h1>
+    <button class="som" id="som" type="button"></button>
+  </div>
   <p class="sub" id="sub">Leia o QR de cada cópia. No fim, toque em Enviar.</p>
 
   <div class="contador" id="contador">0</div>
@@ -140,9 +146,76 @@
   tg.ready();
   tg.expand();
 
-  function vibrar(tipo) {
+  // O SINAL de cada leitura: vibra E toca. No deposito o olho esta na caixa,
+  // nao na tela, e com luva ou o celular apoiado a vibracao sozinha passa
+  // batida. success = bip curto e agudo; warning/error = erro grave, duas
+  // vezes (repetido, ou codigo que nao e da Lucy).
+  function sinal(tipo) {
     try { tg.HapticFeedback.notificationOccurred(tipo); } catch (e) {}
+    tocar(tipo === "success" ? "ok" : "erro");
   }
+
+  // O som e gerado aqui (Web Audio), sem arquivo: nada a baixar, nada que
+  // falte no cache do celular. O navegador so libera o audio depois de um
+  // TOQUE na pagina - por isso o `prepararSom` roda no "Ler QR", no "Pôr" e
+  // no botao do som. No iPhone com a chave do silencioso, nao toca: e o
+  // sistema que cala o audio de pagina nesse modo (a vibracao continua).
+  var CHAVE_DO_SOM = "bipagem-lucy-som";   // por aparelho, nao por bipagem
+  var somLigado = true;
+  try { somLigado = localStorage.getItem(CHAVE_DO_SOM) !== "0"; } catch (e) {}
+  var audio = null;
+
+  function prepararSom() {
+    try {
+      var Contexto = window.AudioContext || window.webkitAudioContext;
+      if (!Contexto) return;
+      if (!audio) audio = new Contexto();
+      if (audio.state === "suspended") audio.resume();
+    } catch (e) { audio = null; }
+  }
+
+  function nota(frequencia, comeco, duracao, forma, volume) {
+    var t = audio.currentTime + comeco;
+    var osc = audio.createOscillator();
+    var ganho = audio.createGain();
+    osc.type = forma;
+    osc.frequency.value = frequencia;
+    // sobe e desce em rampa: corte seco estala no alto-falante
+    ganho.gain.setValueAtTime(0.0001, t);
+    ganho.gain.exponentialRampToValueAtTime(volume, t + 0.008);
+    ganho.gain.exponentialRampToValueAtTime(0.0001, t + duracao);
+    osc.connect(ganho);
+    ganho.connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + duracao + 0.02);
+  }
+
+  function tocar(qual) {
+    if (!somLigado || !audio) return;
+    try {
+      if (qual === "ok") {
+        nota(1800, 0, 0.09, "sine", 0.35);
+      } else {
+        nota(220, 0, 0.14, "square", 0.18);
+        nota(220, 0.2, 0.14, "square", 0.18);
+      }
+    } catch (e) {}
+  }
+
+  function desenharSom() {
+    var b = $("som");
+    b.textContent = somLigado ? "🔊" : "🔇";
+    b.setAttribute("aria-label", somLigado ? "Som ligado - tocar silencia" : "Som desligado - tocar liga");
+  }
+
+  $("som").onclick = function () {
+    somLigado = !somLigado;
+    try { localStorage.setItem(CHAVE_DO_SOM, somLigado ? "1" : "0"); } catch (e) {}
+    prepararSom();
+    desenharSom();
+    if (somLigado) tocar("ok");
+  };
+  desenharSom();
 
   // A lista sobrevive a fechar a pagina sem querer. Navegador privado ou
   // armazenamento bloqueado: segue sem, e a lista so vive enquanto a pagina
@@ -237,7 +310,7 @@
   function por(numero, origem) {
     var repetido = jaTem(numero);
     if (repetido) {
-      vibrar("warning");
+      sinal("warning");
       avisar(numero + " " + repetido + ".", "erro");
       return false;
     }
@@ -245,12 +318,12 @@
     // passou do que cabe num envio: desfaz e diz
     if (new Blob([pacote()]).size > LIMITE_BYTES) {
       lidos.pop();
-      vibrar("error");
+      sinal("error");
       avisar("A lista encheu. Envie estes e abra de novo pra continuar.", "erro");
       return false;
     }
     guardar();
-    vibrar("success");
+    sinal("success");
     avisar("✓ " + numero, "ok");
     desenhar();
     return true;
@@ -267,7 +340,7 @@
     var m = CONTEUDO.exec(texto || "");
     if (!m) {
       recusados.push(texto);
-      vibrar("error");
+      sinal("error");
       avisar("Esse código não é de uma cópia da Lucy.", "erro");
       desenhar();
       return;
@@ -276,6 +349,7 @@
   }
 
   $("ler").onclick = function () {
+    prepararSom();
     if (!tg.isVersionAtLeast || !tg.isVersionAtLeast("6.4")) {
       avisar("Este Telegram não tem o leitor de QR. Atualize o app.", "erro");
       return;
@@ -285,10 +359,11 @@
 
   $("form-digitar").onsubmit = function (ev) {
     ev.preventDefault();
+    prepararSom();
     var campo = $("digitado");
     var m = NUMERO_DIGITADO.exec(campo.value);
     if (!m) {
-      vibrar("error");
+      sinal("error");
       avisar("Digite só o número do pedido (4 a 9 algarismos).", "erro");
       return;
     }
