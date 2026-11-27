@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Bipagem Lucy</title>
+<!--
+  A pagina de bipagem da Lucy: um Mini App do Telegram.
+
+  Mora no repositorio do robo (bipagem_web/index.html) e e PUBLICADA, copiada,
+  num repositorio publico do GitHub Pages - o Telegram so abre Mini App por
+  HTTPS, e o listener nao tem endereco publico. Ver docs/bipagem.md.
+
+  O que ela faz, e so isso:
+  - abre o leitor de QR NATIVO do Telegram (showScanQrPopup), que fica aberto
+    lendo uma copia atras da outra;
+  - guarda os `PV<numero>` lidos, sem repetir;
+  - no Enviar, devolve a lista pro chat (sendData) e fecha.
+
+  O que ela NAO faz, de proposito: decidir se o pedido vale. Coleta, fora do
+  lote, repetido de ontem - quem sabe e a Lucy, que tem as copias e le o ERP.
+  A pagina e publica e generica: nao tem token, senha nem dado de cliente.
+  Aberta fora do Telegram, nao faz nada.
+
+  A regra do conteudo (`PV` + 4 a 9 algarismos) e a MESMA do
+  qr_copia.numero_do_conteudo. Ha teste no tests/test_qr_copia.py que le esta
+  pagina e reprova se as duas divergirem.
+
+  Sem acento no codigo, como o resto do projeto; o texto da tela tem acento.
+-->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --fundo: var(--tg-theme-bg-color, #ffffff);
+    --texto: var(--tg-theme-text-color, #1b1b1f);
+    --apagado: var(--tg-theme-hint-color, #8a8a93);
+    --cartao: var(--tg-theme-secondary-bg-color, #f2f2f6);
+    --botao: var(--tg-theme-button-color, #2f7de1);
+    --botao-texto: var(--tg-theme-button-text-color, #ffffff);
+    --erro: var(--tg-theme-destructive-text-color, #d93a3a);
+    --ok: #1f9d55;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fundo); color: var(--texto);
+    font: 16px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 16px; max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--apagado); font-size: 14px; margin: 0 0 16px; }
+  .contador { font-size: 56px; font-weight: 700; line-height: 1; text-align: center;
+    margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+  .contador-rotulo { text-align: center; color: var(--apagado); margin-bottom: 16px; }
+  button { font: inherit; border: 0; border-radius: 12px; cursor: pointer; }
+  .ler { width: 100%; padding: 18px; font-size: 18px; font-weight: 600;
+    background: var(--botao); color: var(--botao-texto); }
+  .digitar { display: flex; gap: 8px; margin-top: 12px; }
+  .digitar input { flex: 1; min-width: 0; font: inherit; padding: 12px; border-radius: 12px;
+    border: 1px solid var(--cartao); background: var(--cartao); color: var(--texto); }
+  .digitar button { padding: 0 16px; background: var(--cartao); color: var(--texto); }
+  .aviso { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--cartao);
+    font-size: 14px; min-height: 1.4em; }
+  .aviso.erro { color: var(--erro); }
+  .aviso.ok { color: var(--ok); }
+  ul { list-style: none; padding: 0; margin: 16px 0 0; }
+  li { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px;
+    border-bottom: 1px solid var(--cartao); font-variant-numeric: tabular-nums; }
+  li .origem { color: var(--apagado); font-size: 13px; margin-left: 8px; }
+  li button { background: none; color: var(--apagado); padding: 4px 8px; font-size: 18px; }
+  .recusados { margin-top: 16px; font-size: 14px; color: var(--erro); }
+  .fora { padding: 24px 16px; text-align: center; color: var(--apagado); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="app" hidden>
+  <h1>Bipagem</h1>
+  <p class="sub" id="sub">Leia o QR de cada cópia. No fim, toque em Enviar.</p>
+
+  <div class="contador" id="contador">0</div>
+  <div class="contador-rotulo" id="contador-rotulo">pedidos lidos</div>
+
+  <button class="ler" id="ler">Ler QR</button>
+
+  <form class="digitar" id="form-digitar">
+    <input id="digitado" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
+           placeholder="Sem QR? Digite o número">
+    <button type="submit">Pôr</button>
+  </form>
+
+  <div class="aviso" id="aviso"></div>
+
+  <ul id="lista"></ul>
+  <div class="recusados" id="recusados" hidden></div>
+</main>
+
+<div class="fora" id="fora" hidden>
+  Esta página só funciona aberta pelo botão <b>Bipar</b> da Lucy, no Telegram.
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // A MESMA regra do qr_copia.numero_do_conteudo (ha teste que confere).
+  var CONTEUDO = /^\s*PV(\d{4,9})\s*$/i;
+  var NUMERO_DIGITADO = /^\s*(\d{4,9})\s*$/;
+  // O sendData leva ate 4096 bytes. Folga pro cabecalho do JSON.
+  var LIMITE_BYTES = 3900;
+  // O leitor ve o mesmo QR varias vezes por segundo enquanto a camera esta
+  // parada nele: o aviso de "repetido" so vale depois disto.
+  var SILENCIO_MS = 2500;
+  // A guarda e POR BIPAGEM: a Lucy abre a pagina com ?s=<id> a cada
+  // `bipar braspress`. Assim a lista de ontem nao reaparece hoje, e a de hoje
+  // sobrevive a fechar a pagina sem querer.
+  var sessao = (new URLSearchParams(location.search).get("s") || "sem-sessao")
+    .replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "sem-sessao";
+  var GUARDA = "bipagem-lucy-v1:" + sessao;
+
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var lidos = [];          // [{numero, origem: "qr" | "digitado"}], ainda nao enviados
+  var enviados = [];       // numeros ja mandados nesta bipagem
+  var recusados = [];      // textos de QR que nao sao nossos
+  var ultimoVisto = {};    // texto -> hora, pro silencio do repetido
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Dentro do Telegram de verdade o initData vem preenchido... menos quando o
+  // Mini App e aberto por botao de TECLADO (o nosso caso), em que ele vem
+  // vazio. Quem prova que estamos no Telegram e a plataforma.
+  var dentroDoTelegram = !!(tg && tg.platform && tg.platform !== "unknown");
+  if (!dentroDoTelegram) {
+    $("fora").hidden = false;
+    return;
+  }
+  $("app").hidden = false;
+  tg.ready();
+  tg.expand();
+
+  function vibrar(tipo) {
+    try { tg.HapticFeedback.notificationOccurred(tipo); } catch (e) {}
+  }
+
+  // A lista sobrevive a fechar a pagina sem querer. Navegador privado ou
+  // armazenamento bloqueado: segue sem, e a lista so vive enquanto a pagina
+  // estiver aberta.
+  function guardar() {
+    try {
+      localStorage.setItem(GUARDA, JSON.stringify({lidos: lidos, enviados: enviados}));
+    } catch (e) {}
+  }
+  function recuperar() {
+    var valido = function (n) { return /^\d{4,9}$/.test(n); };
+    try {
+      var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
+      lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
+      enviados = (salvo.enviados || []).filter(valido);
+    } catch (e) { lidos = []; enviados = []; }
+  }
+
+  function avisar(texto, tipo) {
+    var el = $("aviso");
+    el.textContent = texto;
+    el.className = "aviso" + (tipo ? " " + tipo : "");
+  }
+
+  function jaTem(numero) {
+    if (enviados.indexOf(numero) >= 0) return "já foi enviado nesta bipagem";
+    if (lidos.some(function (l) { return l.numero === numero; })) return "já estava na lista";
+    return "";
+  }
+
+  function pacote() {
+    return JSON.stringify({
+      tipo: "bipagem", v: 1,
+      numeros: lidos.filter(function (l) { return l.origem === "qr"; })
+                    .map(function (l) { return l.numero; }),
+      digitados: lidos.filter(function (l) { return l.origem === "digitado"; })
+                      .map(function (l) { return l.numero; }),
+      recusados: recusados.length
+    });
+  }
+
+  function desenhar() {
+    $("contador").textContent = String(lidos.length);
+    $("contador-rotulo").textContent =
+      (lidos.length === 1 ? "pedido lido" : "pedidos lidos") +
+      (enviados.length ? " · " + enviados.length + " já enviado(s)" : "");
+
+    var lista = $("lista");
+    lista.innerHTML = "";
+    lidos.slice().reverse().forEach(function (l) {
+      var li = document.createElement("li");
+      var esquerda = document.createElement("span");
+      esquerda.textContent = l.numero;
+      if (l.origem === "digitado") {
+        var origem = document.createElement("span");
+        origem.className = "origem";
+        origem.textContent = "digitado";
+        esquerda.appendChild(origem);
+      }
+      var tirar = document.createElement("button");
+      tirar.textContent = "×";
+      tirar.setAttribute("aria-label", "Tirar " + l.numero);
+      tirar.onclick = function () { tirarNumero(l.numero); };
+      li.appendChild(esquerda);
+      li.appendChild(tirar);
+      lista.appendChild(li);
+    });
+
+    var r = $("recusados");
+    r.hidden = recusados.length === 0;
+    r.textContent = recusados.length
+      ? recusados.length + " código(s) lido(s) que não são cópia da Lucy (ignorados)."
+      : "";
+
+    var mb = tg.MainButton;
+    if (lidos.length) {
+      mb.setText("Enviar " + lidos.length + " para a Lucy");
+      mb.show();
+      mb.enable();
+    } else {
+      mb.hide();
+    }
+  }
+
+  function tirarNumero(numero) {
+    lidos = lidos.filter(function (l) { return l.numero !== numero; });
+    guardar();
+    desenhar();
+    avisar("Tirei o " + numero + ".");
+  }
+
+  function por(numero, origem) {
+    var repetido = jaTem(numero);
+    if (repetido) {
+      vibrar("warning");
+      avisar(numero + " " + repetido + ".", "erro");
+      return false;
+    }
+    lidos.push({numero: numero, origem: origem});
+    // passou do que cabe num envio: desfaz e diz
+    if (new Blob([pacote()]).size > LIMITE_BYTES) {
+      lidos.pop();
+      vibrar("error");
+      avisar("A lista encheu. Envie estes e abra de novo pra continuar.", "erro");
+      return false;
+    }
+    guardar();
+    vibrar("success");
+    avisar("✓ " + numero, "ok");
+    desenhar();
+    return true;
+  }
+
+  // Cada QR que o leitor do Telegram ve. Nao devolve true: devolver true
+  // FECHA o leitor, e a ideia e ler caixa atras de caixa.
+  function aoLer(texto) {
+    var agora = Date.now();
+    var antes = ultimoVisto[texto] || 0;
+    ultimoVisto[texto] = agora;
+    if (agora - antes < SILENCIO_MS) return;   // o mesmo QR, ainda na camera
+
+    var m = CONTEUDO.exec(texto || "");
+    if (!m) {
+      recusados.push(texto);
+      vibrar("error");
+      avisar("Esse código não é de uma cópia da Lucy.", "erro");
+      desenhar();
+      return;
+    }
+    por(m[1], "qr");
+  }
+
+  $("ler").onclick = function () {
+    if (!tg.isVersionAtLeast || !tg.isVersionAtLeast("6.4")) {
+      avisar("Este Telegram não tem o leitor de QR. Atualize o app.", "erro");
+      return;
+    }
+    tg.showScanQrPopup({text: "Aponte para o QR da cópia"}, aoLer);
+  };
+
+  $("form-digitar").onsubmit = function (ev) {
+    ev.preventDefault();
+    var campo = $("digitado");
+    var m = NUMERO_DIGITADO.exec(campo.value);
+    if (!m) {
+      vibrar("error");
+      avisar("Digite só o número do pedido (4 a 9 algarismos).", "erro");
+      return;
+    }
+    if (por(m[1], "digitado")) campo.value = "";
+  };
+
+  tg.MainButton.onClick(function () {
+    if (!lidos.length) return;
+    var dados = pacote();
+    // guarda ANTES: o sendData fecha a pagina, e depois dele nao roda mais
+    // nada. Os enviados ficam guardados pra pagina reaberta acusar o
+    // repetido; a Lucy, do lado dela, soma sem repetir de qualquer jeito
+    enviados = enviados.concat(lidos.map(function (l) { return l.numero; }));
+    lidos = [];
+    recusados = [];
+    guardar();
+    desenhar();
+    tg.sendData(dados);
+  });
+
+  recuperar();
+  desenhar();
+  if (lidos.length) {
+    avisar("Continuando: " + lidos.length + " lido(s) antes de fechar, ainda não enviado(s).");
+  }
+})();
+</script>
+</body>
+</html>
