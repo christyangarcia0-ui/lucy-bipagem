@@ -15,7 +15,9 @@
   - abre o leitor de QR NATIVO do Telegram (showScanQrPopup), que fica aberto
     lendo uma copia atras da outra;
   - guarda os `PV<numero>` lidos, sem repetir;
-  - no Enviar, devolve a lista pro chat (sendData) e fecha.
+  - QR de ETIQUETA da Shopee (o rastreio, `BR...`) vai pra outra lista, a de
+    REIMPRIMIR - sem modo a escolher: a pagina reconhece pelo conteudo;
+  - no Enviar, devolve as duas listas pro chat (sendData) e fecha.
 
   O que ela NAO faz, de proposito: decidir se o pedido vale. Coleta, fora do
   lote, repetido de ontem - quem sabe e a Lucy, que tem as copias e le o ERP.
@@ -24,7 +26,8 @@
 
   A regra do conteudo (`PV` + 4 a 9 algarismos) e a MESMA do
   qr_copia.numero_do_conteudo. Ha teste no tests/test_qr_copia.py que le esta
-  pagina e reprova se as duas divergirem.
+  pagina e reprova se as duas divergirem. A da etiqueta (`var ETIQUETA`) e a
+  do shopee_etiquetas.rastreio_do_qr, travada no tests/test_reimpressao_bipada.py.
 
   Sem acento no codigo, como o resto do projeto; o texto da tela tem acento.
 -->
@@ -79,7 +82,7 @@
     <h1>Bipagem</h1>
     <button class="som" id="som" type="button"></button>
   </div>
-  <p class="sub" id="sub">Leia o QR de cada cópia. No fim, toque em Enviar.</p>
+  <p class="sub" id="sub">Leia o QR de cada cópia. Etiqueta da Shopee lida aqui vai pra reimpressão. No fim, toque em Enviar.</p>
 
   <div class="contador" id="contador">0</div>
   <div class="contador-rotulo" id="contador-rotulo">pedidos lidos</div>
@@ -109,6 +112,10 @@
   // A MESMA regra do qr_copia.numero_do_conteudo (ha teste que confere).
   var CONTEUDO = /^\s*PV(\d{4,9})\s*$/i;
   var NUMERO_DIGITADO = /^\s*(\d{4,9})\s*$/;
+  // O QR da etiqueta da Shopee: o rastreio (os tres QR dela dizem o mesmo).
+  // A MESMA regra do shopee_etiquetas.rastreio_do_qr (ha teste que confere).
+  // Lido aqui, vai pra lista de REIMPRIMIR, nao pra do faturamento.
+  var ETIQUETA = /^\s*(BR\d{12}[0-9A-Z])(?:SPX[0-9A-Z]*)?\s*$/i;
   // O sendData leva ate 4096 bytes. Folga pro cabecalho do JSON.
   var LIMITE_BYTES = 3900;
   // O leitor ve o mesmo QR varias vezes por segundo enquanto a camera esta
@@ -128,6 +135,7 @@
 
   var tg = window.Telegram && window.Telegram.WebApp;
   var lidos = [];          // [{numero, origem: "qr" | "digitado"}], ainda nao enviados
+  var etiquetas = [];      // rastreios de etiqueta Shopee a reimprimir, ainda nao enviados
   var enviados = [];       // numeros ja mandados nesta bipagem
   var recusados = [];      // textos de QR que nao sao nossos
   var ultimoVisto = {};    // texto -> hora, pro silencio do repetido
@@ -222,7 +230,8 @@
   // estiver aberta.
   function guardar() {
     try {
-      localStorage.setItem(GUARDA, JSON.stringify({lidos: lidos, enviados: enviados}));
+      localStorage.setItem(GUARDA, JSON.stringify({lidos: lidos, enviados: enviados,
+                                                   etiquetas: etiquetas}));
     } catch (e) {}
   }
   function recuperar() {
@@ -231,7 +240,8 @@
       var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
       lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
       enviados = (salvo.enviados || []).filter(valido);
-    } catch (e) { lidos = []; enviados = []; }
+      etiquetas = (salvo.etiquetas || []).filter(function (r) { return ETIQUETA.test(r); });
+    } catch (e) { lidos = []; enviados = []; etiquetas = []; }
   }
 
   function avisar(texto, tipo) {
@@ -253,6 +263,7 @@
                     .map(function (l) { return l.numero; }),
       digitados: lidos.filter(function (l) { return l.origem === "digitado"; })
                       .map(function (l) { return l.numero; }),
+      etiquetas: etiquetas,
       recusados: recusados.length
     });
   }
@@ -261,10 +272,27 @@
     $("contador").textContent = String(lidos.length);
     $("contador-rotulo").textContent =
       (lidos.length === 1 ? "pedido lido" : "pedidos lidos") +
-      (enviados.length ? " · " + enviados.length + " já enviado(s)" : "");
+      (enviados.length ? " · " + enviados.length + " já enviado(s)" : "") +
+      (etiquetas.length ? " · " + etiquetas.length + " etiqueta(s) a reimprimir" : "");
 
     var lista = $("lista");
     lista.innerHTML = "";
+    etiquetas.slice().reverse().forEach(function (r) {
+      var li = document.createElement("li");
+      var esquerda = document.createElement("span");
+      esquerda.textContent = "🏷 " + r;
+      var origem = document.createElement("span");
+      origem.className = "origem";
+      origem.textContent = "reimprimir etiqueta";
+      esquerda.appendChild(origem);
+      var tirar = document.createElement("button");
+      tirar.textContent = "×";
+      tirar.setAttribute("aria-label", "Tirar a etiqueta " + r);
+      tirar.onclick = function () { tirarEtiqueta(r); };
+      li.appendChild(esquerda);
+      li.appendChild(tirar);
+      lista.appendChild(li);
+    });
     lidos.slice().reverse().forEach(function (l) {
       var li = document.createElement("li");
       var esquerda = document.createElement("span");
@@ -287,12 +315,13 @@
     var r = $("recusados");
     r.hidden = recusados.length === 0;
     r.textContent = recusados.length
-      ? recusados.length + " código(s) lido(s) que não são cópia da Lucy (ignorados)."
+      ? recusados.length + " código(s) lido(s) que não são cópia da Lucy nem etiqueta da Shopee (ignorados)."
       : "";
 
     var mb = tg.MainButton;
-    if (lidos.length) {
-      mb.setText("Enviar " + lidos.length + " para a Lucy");
+    var total = lidos.length + etiquetas.length;
+    if (total) {
+      mb.setText("Enviar " + total + " para a Lucy");
       mb.show();
       mb.enable();
     } else {
@@ -305,6 +334,35 @@
     guardar();
     desenhar();
     avisar("Tirei o " + numero + ".");
+  }
+
+  function tirarEtiqueta(rastreio) {
+    etiquetas = etiquetas.filter(function (r) { return r !== rastreio; });
+    guardar();
+    desenhar();
+    avisar("Tirei a etiqueta " + rastreio + ".");
+  }
+
+  // A etiqueta nao tem "ja enviado": reimprimir de novo a mesma pode ser
+  // justamente o que se quer (a reimpressao tambem enroscou). Quem confere e a
+  // Lucy, que PERGUNTA antes de imprimir. Aqui so nao repete na mesma lista.
+  function porEtiqueta(rastreio) {
+    if (etiquetas.indexOf(rastreio) >= 0) {
+      sinal("warning");
+      avisar("A etiqueta " + rastreio + " já estava na lista.", "erro");
+      return;
+    }
+    etiquetas.push(rastreio);
+    if (new Blob([pacote()]).size > LIMITE_BYTES) {
+      etiquetas.pop();
+      sinal("error");
+      avisar("A lista encheu. Envie estes e abra de novo pra continuar.", "erro");
+      return;
+    }
+    guardar();
+    sinal("success");
+    avisar("🏷 Etiqueta " + rastreio + " → reimprimir", "ok");
+    desenhar();
   }
 
   function por(numero, origem) {
@@ -338,10 +396,15 @@
     if (agora - antes < SILENCIO_MS) return;   // o mesmo QR, ainda na camera
 
     var m = CONTEUDO.exec(texto || "");
+    var etq = m ? null : ETIQUETA.exec(texto || "");
+    if (etq) {
+      porEtiqueta(etq[1].toUpperCase());
+      return;
+    }
     if (!m) {
       recusados.push(texto);
       sinal("error");
-      avisar("Esse código não é de uma cópia da Lucy.", "erro");
+      avisar("Esse código não é de uma cópia da Lucy nem de uma etiqueta da Shopee.", "erro");
       desenhar();
       return;
     }
@@ -354,7 +417,7 @@
       avisar("Este Telegram não tem o leitor de QR. Atualize o app.", "erro");
       return;
     }
-    tg.showScanQrPopup({text: "Aponte para o QR da cópia"}, aoLer);
+    tg.showScanQrPopup({text: "Aponte para o QR da cópia (ou da etiqueta, pra reimprimir)"}, aoLer);
   };
 
   $("form-digitar").onsubmit = function (ev) {
@@ -371,13 +434,14 @@
   };
 
   tg.MainButton.onClick(function () {
-    if (!lidos.length) return;
+    if (!lidos.length && !etiquetas.length) return;
     var dados = pacote();
     // guarda ANTES: o sendData fecha a pagina, e depois dele nao roda mais
     // nada. Os enviados ficam guardados pra pagina reaberta acusar o
     // repetido; a Lucy, do lado dela, soma sem repetir de qualquer jeito
     enviados = enviados.concat(lidos.map(function (l) { return l.numero; }));
     lidos = [];
+    etiquetas = [];
     recusados = [];
     guardar();
     desenhar();
@@ -386,8 +450,9 @@
 
   recuperar();
   desenhar();
-  if (lidos.length) {
-    avisar("Continuando: " + lidos.length + " lido(s) antes de fechar, ainda não enviado(s).");
+  if (lidos.length || etiquetas.length) {
+    avisar("Continuando: " + (lidos.length + etiquetas.length) +
+           " lido(s) antes de fechar, ainda não enviado(s).");
   }
 })();
 </script>
