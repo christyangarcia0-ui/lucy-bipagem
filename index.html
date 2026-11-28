@@ -18,6 +18,10 @@
   - QR de ETIQUETA da Shopee (o rastreio, `BR...`) vai pra outra lista, a de
     REIMPRIMIR - sem modo a escolher: a pagina reconhece pelo conteudo;
   - no Enviar, devolve as duas listas pro chat (sendData) e fecha.
+  - numero ja ENVIADO nesta bipagem, bipado de novo, NAO e recusado: vai de
+    novo, marcado como reenvio, e a Lucy decide (desde 28/11/2026: o TikTok
+    com um passo que falhou e LIBERADO pra seguir; os outros, "repetido").
+    A pagina nao sabe o canal - so a Lucy, pela copia.
 
   O que ela NAO faz, de proposito: decidir se o pedido vale. Coleta, fora do
   lote, repetido de ontem - quem sabe e a Lucy, que tem as copias e le o ERP.
@@ -250,10 +254,8 @@
     el.className = "aviso" + (tipo ? " " + tipo : "");
   }
 
-  function jaTem(numero) {
-    if (enviados.indexOf(numero) >= 0) return "já foi enviado nesta bipagem";
-    if (lidos.some(function (l) { return l.numero === numero; })) return "já estava na lista";
-    return "";
+  function jaNaLista(numero) {
+    return lidos.some(function (l) { return l.numero === numero; });
   }
 
   function pacote() {
@@ -297,10 +299,11 @@
       var li = document.createElement("li");
       var esquerda = document.createElement("span");
       esquerda.textContent = l.numero;
-      if (l.origem === "digitado") {
+      if (l.origem === "digitado" || l.reenvio) {
         var origem = document.createElement("span");
         origem.className = "origem";
-        origem.textContent = "digitado";
+        origem.textContent = [l.origem === "digitado" ? "digitado" : "",
+                              l.reenvio ? "de novo" : ""].filter(Boolean).join(" · ");
         esquerda.appendChild(origem);
       }
       var tirar = document.createElement("button");
@@ -366,13 +369,17 @@
   }
 
   function por(numero, origem) {
-    var repetido = jaTem(numero);
-    if (repetido) {
+    if (jaNaLista(numero)) {
       sinal("warning");
-      avisar(numero + " " + repetido + ".", "erro");
+      avisar(numero + " já estava na lista.", "erro");
       return false;
     }
-    lidos.push({numero: numero, origem: origem});
+    // ja ENVIADO nesta bipagem: vai de novo, e a Lucy decide (o TikTok com
+    // passo pendente e liberado; o resto, repetido). Recusar aqui prendia o
+    // pedido cujo faturamento ou etiqueta falhou (28/11/2026, 182514).
+    var reenvio = enviados.indexOf(numero) >= 0;
+    lidos.push(reenvio ? {numero: numero, origem: origem, reenvio: true}
+                       : {numero: numero, origem: origem});
     // passou do que cabe num envio: desfaz e diz
     if (new Blob([pacote()]).size > LIMITE_BYTES) {
       lidos.pop();
@@ -381,8 +388,13 @@
       return false;
     }
     guardar();
-    sinal("success");
-    avisar("✓ " + numero, "ok");
+    if (reenvio) {
+      sinal("warning");
+      avisar("↻ " + numero + " já tinha ido nesta bipagem — vai de novo; a Lucy confere.");
+    } else {
+      sinal("success");
+      avisar("✓ " + numero, "ok");
+    }
     desenhar();
     return true;
   }
@@ -439,7 +451,9 @@
     // guarda ANTES: o sendData fecha a pagina, e depois dele nao roda mais
     // nada. Os enviados ficam guardados pra pagina reaberta acusar o
     // repetido; a Lucy, do lado dela, soma sem repetir de qualquer jeito
-    enviados = enviados.concat(lidos.map(function (l) { return l.numero; }));
+    lidos.forEach(function (l) {
+      if (enviados.indexOf(l.numero) < 0) enviados.push(l.numero);
+    });
     lidos = [];
     etiquetas = [];
     recusados = [];
