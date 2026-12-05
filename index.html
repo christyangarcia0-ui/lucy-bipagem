@@ -23,6 +23,14 @@
     com um passo que falhou e LIBERADO pra seguir; os outros, "repetido").
     A pagina nao sabe o canal - so a Lucy, pela copia.
 
+  MODO DEVOLUCAO (`?m=dev`, desde 05/12/2026, botao "Devolução" do teclado):
+  a caixa VOLTOU. So aceita QR de etiqueta da Shopee (`var DEVOLUCAO`: o
+  rastreio BR... ou o dos Correios, AP...BR), recusa a copia (`PV...`) e manda
+  `{"tipo":"devolucao", "etiquetas": [...]}`. Quem acha a nota de cada
+  etiqueta e a Lucy (devolucao_bipada.py). Modo PROPRIO, e nao "pela forma"
+  como a reimpressao, porque o MESMO QR la quer dizer "reimprimir": um bip no
+  modo errado nao pode virar nota de entrada. A guarda do modo e outra chave.
+
   O que ela NAO faz, de proposito: decidir se o pedido vale. Coleta, fora do
   lote, repetido de ontem - quem sabe e a Lucy, que tem as copias e le o ERP.
   A pagina e publica e generica: nao tem token, senha nem dado de cliente.
@@ -83,7 +91,7 @@
 <body>
 <main id="app" hidden>
   <div class="topo">
-    <h1>Bipagem</h1>
+    <h1 id="titulo">Bipagem</h1>
     <button class="som" id="som" type="button"></button>
   </div>
   <p class="sub" id="sub">Leia o QR de cada cópia. Etiqueta da Shopee lida aqui vai pra reimpressão. No fim, toque em Enviar.</p>
@@ -120,6 +128,12 @@
   // A MESMA regra do shopee_etiquetas.rastreio_do_qr (ha teste que confere).
   // Lido aqui, vai pra lista de REIMPRIMIR, nao pra do faturamento.
   var ETIQUETA = /^\s*(BR\d{12}[0-9A-Z])(?:SPX[0-9A-Z]*)?\s*$/i;
+  // No modo devolucao: a mesma, e tambem o rastreio dos CORREIOS (a Shopee
+  // entrega alguns pacotes a eles). A MESMA regra do
+  // indice_etiquetas._normalizar (ha teste que confere).
+  var DEVOLUCAO = /^\s*(BR\d{12}[0-9A-Z]|[A-Z]{2}\d{9}[A-Z]{2})(?:SPX[0-9A-Z]*)?\s*$/i;
+  var params = new URLSearchParams(location.search);
+  var EM_DEVOLUCAO = params.get("m") === "dev";
   // O sendData leva ate 4096 bytes. Folga pro cabecalho do JSON.
   var LIMITE_BYTES = 3900;
   // O leitor ve o mesmo QR varias vezes por segundo enquanto a camera esta
@@ -131,11 +145,11 @@
   // entra na chave porque o teclado fica no celular de um dia pro outro.
   // Assim a lista de ontem nao reaparece hoje, e a de hoje sobrevive a fechar
   // a pagina sem querer.
-  var sessao = (new URLSearchParams(location.search).get("s") || "sem-sessao")
+  var sessao = (params.get("s") || "sem-sessao")
     .replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "sem-sessao";
   var hoje = new Date();
   var dia = hoje.getFullYear() + "-" + (hoje.getMonth() + 1) + "-" + hoje.getDate();
-  var GUARDA = "bipagem-lucy-v1:" + sessao + ":" + dia;
+  var GUARDA = (EM_DEVOLUCAO ? "devolucao-lucy-v1:" : "bipagem-lucy-v1:") + sessao + ":" + dia;
 
   var tg = window.Telegram && window.Telegram.WebApp;
   var lidos = [];          // [{numero, origem: "qr" | "digitado"}], ainda nao enviados
@@ -157,6 +171,13 @@
   $("app").hidden = false;
   tg.ready();
   tg.expand();
+  if (EM_DEVOLUCAO) {
+    document.title = "Devolução Lucy";
+    $("titulo").textContent = "📦 Devolução";
+    $("sub").textContent = "Leia o QR da etiqueta da Shopee de cada caixa que VOLTOU. " +
+      "A Lucy acha a nota de cada uma. No fim, toque em Enviar.";
+    $("form-digitar").hidden = true;
+  }
 
   // O SINAL de cada leitura: vibra E toca. No deposito o olho esta na caixa,
   // nao na tela, e com luva ou o celular apoiado a vibracao sozinha passa
@@ -244,7 +265,9 @@
       var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
       lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
       enviados = (salvo.enviados || []).filter(valido);
-      etiquetas = (salvo.etiquetas || []).filter(function (r) { return ETIQUETA.test(r); });
+      etiquetas = (salvo.etiquetas || []).filter(function (r) {
+        return (EM_DEVOLUCAO ? DEVOLUCAO : ETIQUETA).test(r);
+      });
     } catch (e) { lidos = []; enviados = []; etiquetas = []; }
   }
 
@@ -259,6 +282,10 @@
   }
 
   function pacote() {
+    if (EM_DEVOLUCAO) {
+      return JSON.stringify({tipo: "devolucao", v: 1, s: sessao,
+                             etiquetas: etiquetas, recusados: recusados.length});
+    }
     return JSON.stringify({
       tipo: "bipagem", v: 1, s: sessao,
       numeros: lidos.filter(function (l) { return l.origem === "qr"; })
@@ -271,21 +298,27 @@
   }
 
   function desenhar() {
-    $("contador").textContent = String(lidos.length);
-    $("contador-rotulo").textContent =
-      (lidos.length === 1 ? "pedido lido" : "pedidos lidos") +
-      (enviados.length ? " · " + enviados.length + " já enviado(s)" : "") +
-      (etiquetas.length ? " · " + etiquetas.length + " etiqueta(s) a reimprimir" : "");
+    if (EM_DEVOLUCAO) {
+      $("contador").textContent = String(etiquetas.length);
+      $("contador-rotulo").textContent =
+        etiquetas.length === 1 ? "etiqueta lida" : "etiquetas lidas";
+    } else {
+      $("contador").textContent = String(lidos.length);
+      $("contador-rotulo").textContent =
+        (lidos.length === 1 ? "pedido lido" : "pedidos lidos") +
+        (enviados.length ? " · " + enviados.length + " já enviado(s)" : "") +
+        (etiquetas.length ? " · " + etiquetas.length + " etiqueta(s) a reimprimir" : "");
+    }
 
     var lista = $("lista");
     lista.innerHTML = "";
     etiquetas.slice().reverse().forEach(function (r) {
       var li = document.createElement("li");
       var esquerda = document.createElement("span");
-      esquerda.textContent = "🏷 " + r;
+      esquerda.textContent = (EM_DEVOLUCAO ? "📦 " : "🏷 ") + r;
       var origem = document.createElement("span");
       origem.className = "origem";
-      origem.textContent = "reimprimir etiqueta";
+      origem.textContent = EM_DEVOLUCAO ? "devolver" : "reimprimir etiqueta";
       esquerda.appendChild(origem);
       var tirar = document.createElement("button");
       tirar.textContent = "×";
@@ -317,9 +350,9 @@
 
     var r = $("recusados");
     r.hidden = recusados.length === 0;
-    r.textContent = recusados.length
-      ? recusados.length + " código(s) lido(s) que não são cópia da Lucy nem etiqueta da Shopee (ignorados)."
-      : "";
+    r.textContent = !recusados.length ? "" : EM_DEVOLUCAO
+      ? recusados.length + " código(s) lido(s) que não são etiqueta da Shopee (ignorados)."
+      : recusados.length + " código(s) lido(s) que não são cópia da Lucy nem etiqueta da Shopee (ignorados).";
 
     var mb = tg.MainButton;
     var total = lidos.length + etiquetas.length;
@@ -364,7 +397,8 @@
     }
     guardar();
     sinal("success");
-    avisar("🏷 Etiqueta " + rastreio + " → reimprimir", "ok");
+    avisar(EM_DEVOLUCAO ? "📦 " + rastreio + " → devolver"
+                        : "🏷 Etiqueta " + rastreio + " → reimprimir", "ok");
     desenhar();
   }
 
@@ -407,6 +441,21 @@
     ultimoVisto[texto] = agora;
     if (agora - antes < SILENCIO_MS) return;   // o mesmo QR, ainda na camera
 
+    if (EM_DEVOLUCAO) {
+      var dev = DEVOLUCAO.exec(texto || "");
+      if (dev) {
+        porEtiqueta(dev[1].toUpperCase());
+        return;
+      }
+      recusados.push(texto);
+      sinal("error");
+      avisar(CONTEUDO.test(texto || "")
+             ? "Isso é a cópia. Na devolução, leia o QR da ETIQUETA da Shopee."
+             : "Esse código não é de uma etiqueta da Shopee.", "erro");
+      desenhar();
+      return;
+    }
+
     var m = CONTEUDO.exec(texto || "");
     var etq = m ? null : ETIQUETA.exec(texto || "");
     if (etq) {
@@ -429,7 +478,9 @@
       avisar("Este Telegram não tem o leitor de QR. Atualize o app.", "erro");
       return;
     }
-    tg.showScanQrPopup({text: "Aponte para o QR da cópia (ou da etiqueta, pra reimprimir)"}, aoLer);
+    tg.showScanQrPopup({text: EM_DEVOLUCAO
+      ? "Aponte para o QR da etiqueta da Shopee da caixa que voltou"
+      : "Aponte para o QR da cópia (ou da etiqueta, pra reimprimir)"}, aoLer);
   };
 
   $("form-digitar").onsubmit = function (ev) {
