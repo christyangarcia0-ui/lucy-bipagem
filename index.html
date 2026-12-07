@@ -30,6 +30,10 @@
   etiqueta e a Lucy (devolucao_bipada.py). Modo PROPRIO, e nao "pela forma"
   como a reimpressao, porque o MESMO QR la quer dizer "reimprimir": um bip no
   modo errado nao pode virar nota de entrada. A guarda do modo e outra chave.
+  A etiqueta de DEVOLUCAO da Shopee ("SPX Devolucao") traz um rastreio NOVO,
+  que nunca passou pelo robo: o QR dela e aceito, mas a Lucy nao acha a nota.
+  Pra ela, o campo de digitar aceita o PEDIDO impresso na etiqueta
+  (`var PEDIDO_SHOPEE`, ex. 261116DMUTFK9B), que vai na mesma lista.
 
   O que ela NAO faz, de proposito: decidir se o pedido vale. Coleta, fora do
   lote, repetido de ontem - quem sabe e a Lucy, que tem as copias e le o ERP.
@@ -132,6 +136,10 @@
   // entrega alguns pacotes a eles). A MESMA regra do
   // indice_etiquetas._normalizar (ha teste que confere).
   var DEVOLUCAO = /^\s*(BR\d{12}[0-9A-Z]|[A-Z]{2}\d{9}[A-Z]{2})(?:SPX[0-9A-Z]*)?\s*$/i;
+  // O ID do pedido Shopee, DIGITADO no modo devolucao (a etiqueta de
+  // devolucao tem rastreio novo; o pedido e o mesmo). A MESMA regra do
+  // indice_etiquetas._PEDIDO e do shopee_etiquetas.PADRAO_ID_PEDIDO (ha teste).
+  var PEDIDO_SHOPEE = /^\s*(\d{6}[A-Z0-9]{6,10})\s*$/i;
   var params = new URLSearchParams(location.search);
   var EM_DEVOLUCAO = params.get("m") === "dev";
   // O sendData leva ate 4096 bytes. Folga pro cabecalho do JSON.
@@ -176,7 +184,14 @@
     $("titulo").textContent = "📦 Devolução";
     $("sub").textContent = "Leia o QR da etiqueta da Shopee de cada caixa que VOLTOU. " +
       "A Lucy acha a nota de cada uma. No fim, toque em Enviar.";
-    $("form-digitar").hidden = true;
+    // a etiqueta de DEVOLUCAO da Shopee: rastreio novo, a Lucy nao conhece -
+    // o que liga a caixa a nota e o Pedido impresso nela, digitado aqui
+    var campo = $("digitado");
+    campo.setAttribute("inputmode", "text");
+    campo.removeAttribute("pattern");
+    campo.setAttribute("autocapitalize", "characters");
+    campo.setAttribute("spellcheck", "false");
+    campo.placeholder = "Etiqueta de devolução? Digite o Pedido";
   }
 
   // O SINAL de cada leitura: vibra E toca. No deposito o olho esta na caixa,
@@ -266,7 +281,8 @@
       lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
       enviados = (salvo.enviados || []).filter(valido);
       etiquetas = (salvo.etiquetas || []).filter(function (r) {
-        return (EM_DEVOLUCAO ? DEVOLUCAO : ETIQUETA).test(r);
+        return EM_DEVOLUCAO ? (DEVOLUCAO.test(r) || PEDIDO_SHOPEE.test(r))
+                            : ETIQUETA.test(r);
       });
     } catch (e) { lidos = []; enviados = []; etiquetas = []; }
   }
@@ -315,7 +331,8 @@
     etiquetas.slice().reverse().forEach(function (r) {
       var li = document.createElement("li");
       var esquerda = document.createElement("span");
-      esquerda.textContent = (EM_DEVOLUCAO ? "📦 " : "🏷 ") + r;
+      esquerda.textContent = (EM_DEVOLUCAO ? "📦 " : "🏷 ") +
+        (EM_DEVOLUCAO && PEDIDO_SHOPEE.test(r) ? "Pedido " : "") + r;
       var origem = document.createElement("span");
       origem.className = "origem";
       origem.textContent = EM_DEVOLUCAO ? "devolver" : "reimprimir etiqueta";
@@ -487,6 +504,18 @@
     ev.preventDefault();
     prepararSom();
     var campo = $("digitado");
+    if (EM_DEVOLUCAO) {
+      var digitado = PEDIDO_SHOPEE.exec(campo.value) || DEVOLUCAO.exec(campo.value);
+      if (!digitado) {
+        sinal("error");
+        avisar("Digite o Pedido impresso na etiqueta (ex.: 261116DMUTFK9B).", "erro");
+        return;
+      }
+      var antes = etiquetas.length;
+      porEtiqueta(digitado[1].toUpperCase());
+      if (etiquetas.length > antes) campo.value = "";
+      return;
+    }
     var m = NUMERO_DIGITADO.exec(campo.value);
     if (!m) {
       sinal("error");
