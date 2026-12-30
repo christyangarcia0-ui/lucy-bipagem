@@ -25,6 +25,7 @@
   - a lista que ja esta COM A LUCY continua a vista (desde 30/12/2026), e
     qualquer pedido sai dela a qualquer momento: o x marca, o Enviar leva
     (`tirar`). Quem diz o que esta la e a URL do botao (`l`, ver `daLucy`).
+    Vale igual no modo devolucao, com o codigo da caixa no lugar do numero.
 
   MODO DEVOLUCAO (`?m=dev`, desde 05/12/2026, botao "Devolução" do teclado):
   a caixa VOLTOU. So aceita QR de etiqueta da Shopee (`var DEVOLUCAO`: o
@@ -193,7 +194,8 @@
     document.title = "Devolução Lucy";
     $("titulo").textContent = "📦 Devolução";
     $("sub").textContent = "Leia o QR da etiqueta da Shopee de cada caixa que VOLTOU. " +
-      "A Lucy acha a nota de cada uma. No fim, toque em Enviar.";
+      "A Lucy acha a nota de cada uma. No fim, toque em Enviar. " +
+      "Pra tirar uma caixa, toque no × dela — mesmo depois de enviada.";
     // a etiqueta de DEVOLUCAO da Shopee: rastreio novo, a Lucy nao conhece -
     // o que liga a caixa a nota e o Pedido impresso nela, digitado aqui
     var campo = $("digitado");
@@ -287,7 +289,9 @@
     } catch (e) {}
   }
   function recuperar() {
-    var valido = function (n) { return /^\d{4,9}$/.test(n); };
+    var valido = function (n) {
+      return EM_DEVOLUCAO ? (DEVOLUCAO.test(n) || PEDIDO_SHOPEE.test(n)) : /^\d{4,9}$/.test(n);
+    };
     try {
       var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
       lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
@@ -320,7 +324,7 @@
     var doisDigitos = function (n) { return (n < 10 ? "0" : "") + n; };
     var iso = hoje.getFullYear() + "-" + doisDigitos(hoje.getMonth() + 1) + "-" +
               doisDigitos(hoje.getDate());
-    if (!EM_DEVOLUCAO && params.get("l") !== null && params.get("d") === iso &&
+    if (params.get("l") !== null && params.get("d") === iso &&
         REV !== revEnviada) {
       var codigos = params.get("l").match(/[0-9a-z]{4}/g) || [];
       enviados = conhecidos.filter(function (n) {
@@ -338,13 +342,15 @@
   }
 
   function jaNaLista(numero) {
+    if (EM_DEVOLUCAO) return etiquetas.indexOf(numero) >= 0;
     return lidos.some(function (l) { return l.numero === numero; });
   }
 
   function pacote() {
     if (EM_DEVOLUCAO) {
       return JSON.stringify({tipo: "devolucao", v: 1, s: sessao,
-                             etiquetas: etiquetas, recusados: recusados.length});
+                             etiquetas: etiquetas, tirar: tirar,
+                             recusados: recusados.length});
     }
     return JSON.stringify({
       tipo: "bipagem", v: 1, s: sessao,
@@ -360,9 +366,13 @@
 
   function desenhar() {
     if (EM_DEVOLUCAO) {
-      $("contador").textContent = String(etiquetas.length);
+      var novas = etiquetas.filter(function (c) { return enviados.indexOf(c) < 0; });
+      var caixas = novas.length + enviados.length + soNaLucy - tirar.length;
+      $("contador").textContent = String(caixas);
       $("contador-rotulo").textContent =
-        etiquetas.length === 1 ? "etiqueta lida" : "etiquetas lidas";
+        (caixas === 1 ? "caixa na lista" : "caixas na lista") +
+        (etiquetas.length ? " · " + etiquetas.length + " a enviar" : "") +
+        (tirar.length ? " · " + tirar.length + " a tirar" : "");
     } else {
       var novos = lidos.filter(function (l) { return enviados.indexOf(l.numero) < 0; });
       var naLista = novos.length + enviados.length + soNaLucy - tirar.length;
@@ -412,7 +422,7 @@
       li.appendChild(tirar);
       lista.appendChild(li);
     });
-    if (!EM_DEVOLUCAO) desenharDaLucy(lista);
+    desenharDaLucy(lista);
 
     var r = $("recusados");
     r.hidden = recusados.length === 0;
@@ -450,7 +460,8 @@
       var esquerda = document.createElement("span");
       var numero = document.createElement("span");
       numero.className = "numero";
-      numero.textContent = n;
+      numero.textContent = !EM_DEVOLUCAO ? n
+        : "📦 " + (PEDIDO_SHOPEE.test(n) ? "Pedido " : "") + n;
       esquerda.appendChild(numero);
       if (saindo) {
         var origem = document.createElement("span");
@@ -508,6 +519,12 @@
     if (etiquetas.indexOf(rastreio) >= 0) {
       sinal("warning");
       avisar("A etiqueta " + rastreio + " já estava na lista.", "erro");
+      return;
+    }
+    // devolucao: marcada pra sair e bipada - a caixa esta na mao, entao fica
+    if (tirar.indexOf(rastreio) >= 0) {
+      manter(rastreio);
+      sinal("success");
       return;
     }
     etiquetas.push(rastreio);
@@ -640,13 +657,14 @@
     if (!lidos.length && !etiquetas.length && !tirar.length) return;
     var dados = pacote();
     // so de etiqueta nao mexe na lista da Lucy: o retrato da URL segue valendo
-    if (lidos.length || tirar.length) revEnviada = REV;
+    if (lidos.length || tirar.length || EM_DEVOLUCAO) revEnviada = REV;
     // guarda ANTES: o sendData fecha a pagina, e depois dele nao roda mais
     // nada. Os enviados ficam guardados pra pagina reaberta acusar o
     // repetido; a Lucy, do lado dela, soma sem repetir de qualquer jeito
-    lidos.forEach(function (l) {
-      if (enviados.indexOf(l.numero) < 0) enviados.push(l.numero);
-      if (conhecidos.indexOf(l.numero) < 0) conhecidos.push(l.numero);
+    var foram = EM_DEVOLUCAO ? etiquetas : lidos.map(function (l) { return l.numero; });
+    foram.forEach(function (n) {
+      if (enviados.indexOf(n) < 0) enviados.push(n);
+      if (conhecidos.indexOf(n) < 0) conhecidos.push(n);
     });
     enviados = enviados.filter(function (n) { return tirar.indexOf(n) < 0; });
     tirar = [];
