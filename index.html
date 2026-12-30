@@ -22,6 +22,9 @@
     novo, marcado como reenvio, e a Lucy decide (desde 28/11/2026: o TikTok
     com um passo que falhou e LIBERADO pra seguir; os outros, "repetido").
     A pagina nao sabe o canal - so a Lucy, pela copia.
+  - a lista que ja esta COM A LUCY continua a vista (desde 30/12/2026), e
+    qualquer pedido sai dela a qualquer momento: o x marca, o Enviar leva
+    (`tirar`). Quem diz o que esta la e a URL do botao (`l`, ver `daLucy`).
 
   MODO DEVOLUCAO (`?m=dev`, desde 05/12/2026, botao "Devolução" do teclado):
   a caixa VOLTOU. So aceita QR de etiqueta da Shopee (`var DEVOLUCAO`: o
@@ -87,6 +90,9 @@
     border-bottom: 1px solid var(--cartao); font-variant-numeric: tabular-nums; }
   li .origem { color: var(--apagado); font-size: 13px; margin-left: 8px; }
   li button { background: none; color: var(--apagado); padding: 4px 8px; font-size: 18px; }
+  li.secao { color: var(--apagado); font-size: 13px; font-weight: 600; padding-top: 18px; }
+  li.saindo .numero { text-decoration: line-through; color: var(--apagado); }
+  li.saindo .origem { color: var(--erro); }
   .recusados { margin-top: 16px; font-size: 14px; color: var(--erro); }
   .fora { padding: 24px 16px; text-align: center; color: var(--apagado); }
   [hidden] { display: none !important; }
@@ -98,7 +104,7 @@
     <h1 id="titulo">Bipagem</h1>
     <button class="som" id="som" type="button"></button>
   </div>
-  <p class="sub" id="sub">Leia o QR de cada cópia. Etiqueta da Shopee lida aqui vai pra reimpressão. No fim, toque em Enviar.</p>
+  <p class="sub" id="sub">Leia o QR de cada cópia. Etiqueta da Shopee lida aqui vai pra reimpressão. No fim, toque em Enviar. Pra tirar um pedido, toque no × dele — mesmo depois de enviado.</p>
 
   <div class="contador" id="contador">0</div>
   <div class="contador-rotulo" id="contador-rotulo">pedidos lidos</div>
@@ -162,7 +168,11 @@
   var tg = window.Telegram && window.Telegram.WebApp;
   var lidos = [];          // [{numero, origem: "qr" | "digitado"}], ainda nao enviados
   var etiquetas = [];      // rastreios de etiqueta Shopee a reimprimir, ainda nao enviados
-  var enviados = [];       // numeros ja mandados nesta bipagem
+  var enviados = [];       // numeros que estao na lista da Lucy
+  var conhecidos = [];     // todo numero ja mandado nesta bipagem (ver daLucy)
+  var tirar = [];          // dos enviados, os marcados pra sair no proximo Enviar
+  var revEnviada = null;   // o retrato que a URL trazia no ultimo envio
+  var soNaLucy = 0;        // na lista da Lucy, mas nao mandados por este aparelho
   var recusados = [];      // textos de QR que nao sao nossos
   var ultimoVisto = {};    // texto -> hora, pro silencio do repetido
 
@@ -271,6 +281,8 @@
   function guardar() {
     try {
       localStorage.setItem(GUARDA, JSON.stringify({lidos: lidos, enviados: enviados,
+                                                   conhecidos: conhecidos, tirar: tirar,
+                                                   revEnviada: revEnviada,
                                                    etiquetas: etiquetas}));
     } catch (e) {}
   }
@@ -280,11 +292,43 @@
       var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
       lidos = (salvo.lidos || []).filter(function (l) { return l && valido(l.numero); });
       enviados = (salvo.enviados || []).filter(valido);
+      conhecidos = (salvo.conhecidos || enviados).filter(valido);
+      tirar = (salvo.tirar || []).filter(valido);
+      revEnviada = typeof salvo.revEnviada === "string" ? salvo.revEnviada : null;
       etiquetas = (salvo.etiquetas || []).filter(function (r) {
         return EM_DEVOLUCAO ? (DEVOLUCAO.test(r) || PEDIDO_SHOPEE.test(r))
                             : ETIQUETA.test(r);
       });
-    } catch (e) { lidos = []; enviados = []; etiquetas = []; }
+    } catch (e) { lidos = []; enviados = []; conhecidos = []; tirar = []; etiquetas = []; }
+    daLucy();
+  }
+
+  // O MESMO calculo do bipagem.codigo_do_numero (ha teste que confere): a URL
+  // diz quem esta na lista sem trazer numero de pedido.
+  function codigoDoNumero(id, numero) {
+    var h = 0, texto = id + ":" + numero;
+    for (var i = 0; i < texto.length; i++) h = (h * 31 + texto.charCodeAt(i)) % 1679616;
+    return ("000" + h.toString(36)).slice(-4);
+  }
+
+  // A lista de verdade e a da Lucy: o que foi faturado saiu de la sem a pagina
+  // saber. O retrato vem na URL do botao. Ele nao vale se for de outro dia (o
+  // teclado fica no celular) nem se for o MESMO do ultimo envio daqui - ai a
+  // resposta da Lucy ainda nao chegou, e a guarda local e mais nova.
+  var REV = (params.get("d") || "") + ":" + (params.get("r") || "");
+  function daLucy() {
+    var doisDigitos = function (n) { return (n < 10 ? "0" : "") + n; };
+    var iso = hoje.getFullYear() + "-" + doisDigitos(hoje.getMonth() + 1) + "-" +
+              doisDigitos(hoje.getDate());
+    if (!EM_DEVOLUCAO && params.get("l") !== null && params.get("d") === iso &&
+        REV !== revEnviada) {
+      var codigos = params.get("l").match(/[0-9a-z]{4}/g) || [];
+      enviados = conhecidos.filter(function (n) {
+        return codigos.indexOf(codigoDoNumero(sessao, n)) >= 0;
+      });
+      soNaLucy = Math.max(0, codigos.length - enviados.length);
+    }
+    tirar = tirar.filter(function (n) { return enviados.indexOf(n) >= 0; });
   }
 
   function avisar(texto, tipo) {
@@ -309,6 +353,7 @@
       digitados: lidos.filter(function (l) { return l.origem === "digitado"; })
                       .map(function (l) { return l.numero; }),
       etiquetas: etiquetas,
+      tirar: tirar,
       recusados: recusados.length
     });
   }
@@ -319,10 +364,13 @@
       $("contador-rotulo").textContent =
         etiquetas.length === 1 ? "etiqueta lida" : "etiquetas lidas";
     } else {
-      $("contador").textContent = String(lidos.length);
+      var novos = lidos.filter(function (l) { return enviados.indexOf(l.numero) < 0; });
+      var naLista = novos.length + enviados.length + soNaLucy - tirar.length;
+      $("contador").textContent = String(naLista);
       $("contador-rotulo").textContent =
-        (lidos.length === 1 ? "pedido lido" : "pedidos lidos") +
-        (enviados.length ? " · " + enviados.length + " já enviado(s)" : "") +
+        (naLista === 1 ? "pedido na lista" : "pedidos na lista") +
+        (lidos.length ? " · " + lidos.length + " a enviar" : "") +
+        (tirar.length ? " · " + tirar.length + " a tirar" : "") +
         (etiquetas.length ? " · " + etiquetas.length + " etiqueta(s) a reimprimir" : "");
     }
 
@@ -364,6 +412,7 @@
       li.appendChild(tirar);
       lista.appendChild(li);
     });
+    if (!EM_DEVOLUCAO) desenharDaLucy(lista);
 
     var r = $("recusados");
     r.hidden = recusados.length === 0;
@@ -373,13 +422,69 @@
 
     var mb = tg.MainButton;
     var total = lidos.length + etiquetas.length;
-    if (total) {
-      mb.setText("Enviar " + total + " para a Lucy");
+    if (total || tirar.length) {
+      mb.setText(!tirar.length ? "Enviar " + total + " para a Lucy"
+                 : !total ? "Tirar " + tirar.length + " da lista"
+                 : "Enviar " + total + " e tirar " + tirar.length);
       mb.show();
       mb.enable();
     } else {
       mb.hide();
     }
+  }
+
+  // O que ja esta com a Lucy. O x so MARCA (e o ↩ desmarca): quem tira e o
+  // Enviar. O bipado de novo aparece em cima, como "de novo", e nao aqui.
+  function desenharDaLucy(lista) {
+    var linhas = enviados.filter(function (n) { return !jaNaLista(n); });
+    if (!linhas.length && !soNaLucy) return;
+    var titulo = document.createElement("li");
+    titulo.className = "secao";
+    titulo.textContent = "Já com a Lucy" + (soNaLucy
+      ? " (mais " + soNaLucy + " não enviado(s) por este celular)" : "");
+    lista.appendChild(titulo);
+    linhas.slice().reverse().forEach(function (n) {
+      var saindo = tirar.indexOf(n) >= 0;
+      var li = document.createElement("li");
+      if (saindo) li.className = "saindo";
+      var esquerda = document.createElement("span");
+      var numero = document.createElement("span");
+      numero.className = "numero";
+      numero.textContent = n;
+      esquerda.appendChild(numero);
+      if (saindo) {
+        var origem = document.createElement("span");
+        origem.className = "origem";
+        origem.textContent = "vai sair";
+        esquerda.appendChild(origem);
+      }
+      var botao = document.createElement("button");
+      botao.textContent = saindo ? "↩" : "×";
+      botao.setAttribute("aria-label", (saindo ? "Manter " : "Tirar ") + n);
+      botao.onclick = function () { saindo ? manter(n) : marcarPraSair(n); };
+      li.appendChild(esquerda);
+      li.appendChild(botao);
+      lista.appendChild(li);
+    });
+  }
+
+  function marcarPraSair(numero) {
+    tirar.push(numero);
+    if (new Blob([pacote()]).size > LIMITE_BYTES) {
+      tirar.pop();
+      avisar("Muita coisa num envio só. Envie estes e abra de novo.", "erro");
+      return;
+    }
+    guardar();
+    desenhar();
+    avisar(numero + " vai sair da lista quando você tocar no botão lá embaixo.");
+  }
+
+  function manter(numero) {
+    tirar = tirar.filter(function (n) { return n !== numero; });
+    guardar();
+    desenhar();
+    avisar(numero + " continua na lista.");
   }
 
   function tirarNumero(numero) {
@@ -424,6 +529,12 @@
       sinal("warning");
       avisar(numero + " já estava na lista.", "erro");
       return false;
+    }
+    // marcado pra sair e bipado: a caixa esta na mao, entao fica
+    if (tirar.indexOf(numero) >= 0) {
+      manter(numero);
+      sinal("success");
+      return true;
     }
     // ja ENVIADO nesta bipagem: vai de novo, e a Lucy decide (o TikTok com
     // passo pendente e liberado; o resto, repetido). Recusar aqui prendia o
@@ -526,14 +637,19 @@
   };
 
   tg.MainButton.onClick(function () {
-    if (!lidos.length && !etiquetas.length) return;
+    if (!lidos.length && !etiquetas.length && !tirar.length) return;
     var dados = pacote();
+    // so de etiqueta nao mexe na lista da Lucy: o retrato da URL segue valendo
+    if (lidos.length || tirar.length) revEnviada = REV;
     // guarda ANTES: o sendData fecha a pagina, e depois dele nao roda mais
     // nada. Os enviados ficam guardados pra pagina reaberta acusar o
     // repetido; a Lucy, do lado dela, soma sem repetir de qualquer jeito
     lidos.forEach(function (l) {
       if (enviados.indexOf(l.numero) < 0) enviados.push(l.numero);
+      if (conhecidos.indexOf(l.numero) < 0) conhecidos.push(l.numero);
     });
+    enviados = enviados.filter(function (n) { return tirar.indexOf(n) < 0; });
+    tirar = [];
     lidos = [];
     etiquetas = [];
     recusados = [];
