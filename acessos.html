@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Acessos Lucy</title>
+<!--
+  A pagina de ACESSOS da Lucy: um Mini App do Telegram, so do administrador.
+  O original mora aqui; a publicada e a copia no repositorio do GitHub Pages,
+  ao lado da bipagem. Ver docs/telegram_funcoes.md e acessos.py.
+
+  Ela so DESENHA. O cadastro chega no endereco, depois do `#` (essa parte nao
+  vai pro site, que e publico), e o Salvar devolve ele inteiro pela conversa
+  (sendData). Quem confere que foi o administrador, compara, pergunta e grava e
+  a Lucy: abrir este endereco sem o botao dela nao mostra nem muda nada.
+  Por isso tambem nada e guardado no aparelho.
+
+  `ACOES` tem que ser a do funcoes_telegram.py, na mesma ordem: a permissao vai
+  como a posicao na lista. `TABELA` e o resumo dela, e ha teste que confere
+  (tests/test_acessos.py).
+-->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --fundo: var(--tg-theme-bg-color, #ffffff);
+    --texto: var(--tg-theme-text-color, #1b1b1f);
+    --apagado: var(--tg-theme-hint-color, #73737c);
+    --cartao: var(--tg-theme-secondary-bg-color, #f2f2f6);
+    --botao: var(--tg-theme-button-color, #2f7de1);
+    --botao-texto: var(--tg-theme-button-text-color, #ffffff);
+    --erro: var(--tg-theme-destructive-text-color, #c62f2f);
+    --linha: color-mix(in srgb, var(--texto) 14%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fundo); color: var(--texto);
+    font: 16px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 16px 16px 40px; max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 14px; margin: 20px 0 4px; color: var(--apagado); font-weight: 600; }
+  button, input, select { font: inherit; color: inherit; }
+  button { border: 0; border-radius: 12px; cursor: pointer; background: none; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--botao); outline-offset: 2px; }
+  .abas { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--cartao); }
+  .abas button { flex: 1; min-height: 40px; color: var(--apagado); }
+  .abas button[aria-selected="true"] { background: var(--fundo); color: var(--texto); font-weight: 600; }
+  .aviso { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--cartao); font-size: 14px; }
+  .aviso.erro { color: var(--erro); }
+  .item { border-bottom: 1px solid var(--linha); }
+  .cabeca { display: flex; width: 100%; min-height: 56px; align-items: center; gap: 12px;
+    padding: 8px 0; text-align: left; border-radius: 0; }
+  .cabeca .quem { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .cabeca small { display: block; color: var(--apagado); font-size: 13px; }
+  .cabeca .lado { color: var(--apagado); font-size: 14px; text-align: right; }
+  .saindo .quem b { text-decoration: line-through; color: var(--apagado); }
+  .corpo { padding: 0 0 16px; }
+  label.campo { display: block; font-size: 13px; color: var(--apagado); margin-top: 8px; }
+  .campo input, .campo select { display: block; width: 100%; font-size: 16px; min-height: 44px; margin-top: 4px;
+    padding: 8px 12px; border: 1px solid var(--linha); border-radius: 12px;
+    background: var(--cartao); color: var(--texto); }
+  .chave { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; }
+  .chave span { flex: 1; }
+  .chave small { display: block; color: var(--apagado); font-size: 13px; }
+  .chave input { appearance: none; -webkit-appearance: none; flex: none; width: 46px; height: 28px;
+    margin: 0; border-radius: 14px; background: var(--linha); position: relative; cursor: pointer; }
+  .chave input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .12s; }
+  .chave input:checked { background: var(--botao); }
+  .chave input:checked::after { left: 21px; }
+  .novo { width: 100%; min-height: 48px; margin-top: 16px; background: var(--cartao);
+    color: var(--texto); font-weight: 600; }
+  .tirar { min-height: 44px; margin-top: 8px; padding: 0; color: var(--erro); }
+  .fora { padding: 32px 20px; text-align: center; color: var(--apagado); }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .chave input::after { transition: none; } }
+</style>
+</head>
+<body>
+<main id="app" hidden>
+  <h1>Acessos</h1>
+  <div class="abas" role="tablist">
+    <button type="button" role="tab" id="aba-pessoas" aria-controls="tela">Pessoas</button>
+    <button type="button" role="tab" id="aba-funcoes" aria-controls="tela">Funções</button>
+  </div>
+  <p class="aviso" id="transicao" hidden>As funções ainda não estão valendo: hoje todo autorizado faz quase tudo.</p>
+  <p class="aviso erro" id="erro" role="alert" hidden></p>
+  <div id="tela" role="tabpanel"></div>
+</main>
+<div class="fora" id="fora" hidden></div>
+
+<script>
+(function () {
+  "use strict";
+  var TABELA = "6ace70";
+  var TRAVADA = "so do administrador", NOTA = "nota ou compra", COMUM = "dia a dia";
+  // [acao, o que a pessoa le, o detalhe, o grupo]
+  var ACOES = [
+    ["bipar", "Bipar as caixas", "", COMUM],
+    ["devolucao", "Bipar a devolução", "Só bipa. Emitir a nota é outra permissão.", COMUM],
+    ["reimprimir", "Reimprimir etiqueta e cópia", "", COMUM],
+    ["situacao", "Situação do dia", "Resumo e status.", COMUM],
+    ["vendas", "Vendas em aberto", "", COMUM],
+    ["separacao", "Folha de separação", "", COMUM],
+    ["etiquetas", "Etiquetas da Shopee", "", COMUM],
+    ["pendencias", "Pendências da Braspress", "", COMUM],
+    ["recado", "Recado para um PC", "", COMUM],
+    ["parar", "Parar o lote", "", COMUM],
+    ["fase", "Imprimir a cópia e movimentar", "Lotes A e B, e a Shopee.", COMUM],
+    ["conferencia", "Conferir o robô", "checar e backup.", COMUM],
+    ["faturar", "Faturar", "Todas as transportadoras, e as listas digitadas.", NOTA],
+    ["faturar_bipagem", "Faturar a lista bipada", "Precisa também de Bipar as caixas.", NOTA],
+    ["devolver", "Emitir a nota de devolução", "Precisa também de Bipar a devolução.", NOTA],
+    ["comprar", "Etiquetas da Amazon e do TikTok", "Compra ou cria o envio, e não volta. Precisa também de Bipar as caixas. A lista do TikTok precisa ainda de Faturar a lista bipada.", NOTA],
+    ["receita", "Receita e prazo", "A receita da tarde também fatura.", NOTA],
+    ["pcs", "PCs do escritório e desta máquina", "", TRAVADA],
+    ["automacao", "Ver e desligar a automação", "", COMUM],
+    ["religar", "Religar a automação", "", TRAVADA],
+    ["administrar", "Pessoas e funções", "", TRAVADA]
+  ];
+  var TITULOS = [[COMUM, "Dia a dia"], [NOTA, "Emite nota, ou compra"]];
+  var NOME = /^[A-Za-zÀ-ÖØ-öø-ÿ0-9][A-Za-zÀ-ÖØ-öø-ÿ0-9 .'-]{0,23}$/;
+  var LIMITE_BYTES = 4000;   // o sendData leva ate 4096
+
+  var $ = function (id) { return document.getElementById(id); };
+  var tg = window.Telegram && window.Telegram.WebApp;
+
+  function fora(texto) { $("fora").textContent = texto; $("fora").hidden = false; }
+
+  // Aberta por botao de teclado o initData vem vazio: quem prova o Telegram e
+  // a plataforma. O endereco foi guardado antes, porque e so dele que se le
+  if (!tg || !tg.platform || tg.platform === "unknown") {
+    fora("Esta página só funciona aberta pelo botão Acessos da Lucy, no Telegram.");
+    return;
+  }
+  tg.ready();
+  tg.expand();
+
+  function lerEndereco() {
+    var m = /[#&?]a=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (!m) return null;
+    try {
+      var cru = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+      var bytes = Uint8Array.from(cru, function (c) { return c.charCodeAt(0); });
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) { return null; }
+  }
+  var dados = lerEndereco();
+  if (!dados) {
+    fora("O cadastro não chegou à página. Mande menu para a Lucy e toque em Acessos de novo.");
+    return;
+  }
+  if (dados.t !== TABELA) {
+    fora("Esta página é de outra versão da Lucy, e poderia trocar as permissões. Nada pode ser mudado por aqui até ela ser publicada de novo.");
+    return;
+  }
+
+  var serie = 0;
+  var funcoes = dados.f.map(function (f) { return {k: ++serie, chave: f[0], nome: f[1], bits: f[2]}; });
+  var pessoas = dados.p.map(function (p) {
+    return {k: ++serie, id: p[0], nome: p[1], funcao: p[2] < 0 ? 0 : funcoes[p[2]].k, nova: false, sai: false};
+  });
+  var aba = "pessoas", aberto = 0;
+
+  function el(tag, atributos, filhos) {
+    var e = document.createElement(tag);
+    Object.keys(atributos || {}).forEach(function (a) {
+      if (a.slice(0, 2) === "on") e[a] = atributos[a];
+      else if (a === "texto") e.textContent = atributos[a];
+      else if (atributos[a] === true) e.setAttribute(a, "");
+      else if (atributos[a] !== false && atributos[a] != null) e.setAttribute(a, atributos[a]);
+    });
+    (filhos || []).forEach(function (f) { if (f) e.appendChild(f); });
+    return e;
+  }
+  function funcaoDe(k) { return funcoes.filter(function (f) { return f.k === k; })[0]; }
+  function limpo(s) { return s.trim().replace(/\s+/g, " "); }
+
+  function pacote() {
+    return JSON.stringify({tipo: "acessos", r: dados.r, t: TABELA,
+      f: funcoes.map(function (f) { return [f.chave, limpo(f.nome), f.bits]; }),
+      p: pessoas.filter(function (p) { return !p.sai; }).map(function (p) {
+        return [p.id.trim(), limpo(p.nome), funcoes.indexOf(funcaoDe(p.funcao))];
+      })});
+  }
+  var original = pacote();
+  var nomesDeAntes = {};
+  funcoes.concat(pessoas).forEach(function (x) { nomesDeAntes[x.k] = limpo(x.nome); });
+
+  // O que impede o Salvar, ou "". A Lucy confere tudo de novo.
+  function problema() {
+    var vistos = {}, i, x, n;
+    var serve = function (x) { return NOME.test(limpo(x.nome)) || nomesDeAntes[x.k] === limpo(x.nome); };
+    for (i = 0; i < funcoes.length; i++) {
+      x = funcoes[i]; n = limpo(x.nome).toLowerCase();
+      if (!n) return "Dê um nome à função nova.";
+      if (!serve(x)) return "Nome de função que não serve: " + x.nome;
+      if (vistos[n]) return "Há duas funções com o nome " + x.nome + ".";
+      vistos[n] = true;
+    }
+    vistos = {};
+    for (i = 0; i < pessoas.length; i++) {
+      x = pessoas[i];
+      if (x.sai) continue;
+      if (!/^[1-9]\d{4,14}$/.test(x.id.trim())) return "O id da pessoa nova é só número.";
+      if (vistos[x.id.trim()]) return "O id " + x.id.trim() + " está repetido.";
+      vistos[x.id.trim()] = true;
+      if (limpo(x.nome) && !serve(x)) return "Nome que não serve: " + x.nome;
+    }
+    if (new TextEncoder().encode(pacote()).length > LIMITE_BYTES)
+      return "É mudança demais de uma vez. Salve em partes.";
+    return "";
+  }
+
+  function conferir() {
+    var mudou = pacote() !== original, erro = mudou ? problema() : "";
+    $("erro").textContent = erro;
+    $("erro").hidden = !erro;
+    if (mudou && !erro) {
+      tg.MainButton.setText("Salvar (a Lucy pergunta antes)");
+      tg.MainButton.show();
+    } else tg.MainButton.hide();
+    try { mudou ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation(); } catch (e) {}
+  }
+
+  function campo(rotulo, x, qual, extra, aoMudar) {
+    var i = el("input", Object.assign({type: "text", autocomplete: "off",
+      oninput: function () { x[qual] = i.value; if (aoMudar) aoMudar(); conferir(); }}, extra || {}));
+    i.value = x[qual];
+    return el("label", {class: "campo", texto: rotulo}, [i]);
+  }
+  function cabeca(x, titulo, detalhe, lado) {
+    return el("button", {type: "button", class: "cabeca", "aria-expanded": String(aberto === x.k),
+      onclick: function () { aberto = aberto === x.k ? 0 : x.k; desenhar(); }}, [
+      el("span", {class: "quem"}, [el("b", {texto: titulo}), detalhe ? el("small", {texto: detalhe}) : null]),
+      el("span", {class: "lado", texto: lado})]);
+  }
+
+  function desenharPessoa(p) {
+    var f = funcaoDe(p.funcao);
+    var topo = cabeca(p, limpo(p.nome) || (p.nova ? "Pessoa nova" : "Sem nome"), p.id && "id " + p.id,
+                      p.sai ? "vai sair" : f ? f.nome || "Função nova" : "sem função");
+    var corpo = null;
+    if (aberto === p.k && p.sai) {
+      corpo = el("div", {class: "corpo"}, [el("button", {type: "button", class: "tirar", texto: "Desfazer: manter esta pessoa",
+        onclick: function () { p.sai = false; desenhar(); }})]);
+    } else if (aberto === p.k) {
+      var escolha = el("select", {onchange: function () { p.funcao = Number(escolha.value); desenhar(); }},
+        funcoes.map(function (f) { return el("option", {value: f.k, texto: f.nome || "Função nova"}); })
+          .concat([el("option", {value: 0, texto: "Sem função (não comanda nada)"})]));
+      escolha.value = p.funcao;
+      corpo = el("div", {class: "corpo"}, [
+        p.nova ? campo("Id do Telegram", p, "id", {inputmode: "numeric", maxlength: 15}) : null,
+        campo("Nome", p, "nome", {maxlength: 24}, function () {
+          topo.querySelector("b").textContent = limpo(p.nome) || "Sem nome"; }),
+        el("label", {class: "campo", texto: "Função"}, [escolha]),
+        el("button", {type: "button", class: "tirar", texto: "Remover o acesso", onclick: function () {
+          if (p.nova) pessoas.splice(pessoas.indexOf(p), 1); else p.sai = true;
+          aberto = 0; desenhar(); }})]);
+    }
+    return el("div", {class: "item" + (p.sai ? " saindo" : "")}, [topo, corpo]);
+  }
+
+  function resumoDaFuncao(f) {
+    var n = ACOES.filter(function (a, i) { return f.bits >> i & 1; }).length;
+    var nota = ACOES.some(function (a, i) { return a[3] === NOTA && f.bits >> i & 1; });
+    return n + (n === 1 ? " permissão" : " permissões") + (nota ? ", emite nota ou compra" : "");
+  }
+  function desenharFuncao(f) {
+    var gente = pessoas.filter(function (p) { return p.funcao === f.k && !p.sai; }).length;
+    var topo = cabeca(f, limpo(f.nome) || "Função nova", resumoDaFuncao(f),
+                      gente === 1 ? "1 pessoa" : gente + " pessoas");
+    if (aberto !== f.k) return el("div", {class: "item"}, [topo]);
+    var corpo = [campo("Nome da função", f, "nome", {maxlength: 24}, function () {
+      topo.querySelector("b").textContent = limpo(f.nome) || "Função nova"; })];
+    TITULOS.forEach(function (t) {
+      corpo.push(el("h2", {texto: t[1]}));
+      ACOES.forEach(function (a, i) {
+        if (a[3] !== t[0]) return;
+        var c = el("input", {type: "checkbox", role: "switch", "data-acao": a[0], onchange: function () {
+          f.bits = c.checked ? f.bits | 1 << i : f.bits & ~(1 << i);
+          topo.querySelector("small").textContent = resumoDaFuncao(f);
+          conferir(); }});
+        c.checked = !!(f.bits >> i & 1);
+        corpo.push(el("label", {class: "chave"}, [
+          el("span", {texto: a[1]}, [a[2] ? el("small", {texto: a[2]}) : null]), c]));
+      });
+    });
+    corpo.push(el("p", {class: "aviso", texto: "Só do administrador, em qualquer função: " +
+      ACOES.filter(function (a) { return a[3] === TRAVADA; }).map(function (a) { return a[1]; }).join("; ") + "."}));
+    if (f.chave === "operacao")
+      corpo.push(el("p", {class: "aviso", texto: "Esta não pode ser apagada: é a função de quem entra pelo comando admin adicionar."}));
+    else if (gente)
+      corpo.push(el("p", {class: "aviso", texto: "Para apagar esta função, antes dê outra a quem está nela."}));
+    else
+      corpo.push(el("button", {type: "button", class: "tirar", texto: "Apagar esta função", onclick: function () {
+        pessoas.forEach(function (p) { if (p.funcao === f.k) p.funcao = 0; });
+        funcoes.splice(funcoes.indexOf(f), 1);
+        aberto = 0; desenhar(); }}));
+    return el("div", {class: "item"}, [topo, el("div", {class: "corpo"}, corpo)]);
+  }
+
+  function desenhar() {
+    ["pessoas", "funcoes"].forEach(function (a) {
+      $("aba-" + a).setAttribute("aria-selected", String(a === aba));
+    });
+    var tela = $("tela");
+    tela.setAttribute("aria-labelledby", "aba-" + aba);
+    tela.textContent = "";
+    if (aba === "pessoas") {
+      tela.appendChild(el("div", {class: "item"}, [el("div", {class: "cabeca"}, [
+        el("span", {class: "quem"}, [el("b", {texto: "Você"}), el("small", {texto: "Pode tudo. Não muda por aqui."})]),
+        el("span", {class: "lado", texto: "Admin"})])]));
+      pessoas.forEach(function (p) { tela.appendChild(desenharPessoa(p)); });
+      if (pessoas.length < 40)
+        tela.appendChild(el("button", {type: "button", class: "novo", texto: "Adicionar pessoa", onclick: function () {
+          // sem funcao: o administrador escolhe, em vez de ja nascer faturando
+          var p = {k: ++serie, id: "", nome: "", funcao: 0, nova: true, sai: false};
+          pessoas.push(p); aberto = p.k; desenhar(); }}));
+    } else {
+      funcoes.forEach(function (f) { tela.appendChild(desenharFuncao(f)); });
+      if (funcoes.length < 10)
+        tela.appendChild(el("button", {type: "button", class: "novo", texto: "Criar função", onclick: function () {
+          var f = {k: ++serie, chave: "", nome: "", bits: 0};
+          funcoes.push(f); aberto = f.k; desenhar(); }}));
+    }
+    conferir();
+  }
+
+  $("aba-pessoas").onclick = function () { aba = "pessoas"; aberto = 0; desenhar(); };
+  $("aba-funcoes").onclick = function () { aba = "funcoes"; aberto = 0; desenhar(); };
+  tg.MainButton.onClick(function () {
+    if (pacote() !== original && !problema()) tg.sendData(pacote());
+  });
+  $("transicao").hidden = !!dados.v;
+  $("app").hidden = false;
+  desenhar();
+})();
+</script>
+</body>
+</html>
