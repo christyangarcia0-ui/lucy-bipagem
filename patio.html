@@ -48,8 +48,10 @@
   .dica { color: var(--apagado); font-size: 14px; margin: 12px 0 0; }
   h2 { font-size: 16px; margin: 20px 0 4px; }
   .bike { display: flex; align-items: center; gap: 8px; min-height: 64px; border-bottom: 1px solid var(--linha); }
-  .bike .cor { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-  .bike small { display: block; color: var(--apagado); font-size: 13px; font-weight: 400; }
+  .bike .info { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 18px; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+  .bike span { margin-left: 8px; color: var(--apagado); font-size: 13px; font-weight: 400; }
+  .bike small { display: block; color: var(--apagado); font-size: 14px; font-weight: 400; }
   .bike button { flex: none; width: 48px; height: 48px; border-radius: 12px; background: var(--cartao);
     font-size: 24px; line-height: 1; user-select: none; -webkit-user-select: none; }
   .bike button.mais { background: var(--botao); color: var(--botao-texto); }
@@ -129,7 +131,7 @@
   grupos.forEach(function (g) { g.bikes.forEach(function (b) { naLista[b.sku] = true; }); });
   var orfas = Object.keys(contadas).filter(function (s) { return !naLista[s]; });
   if (orfas.length) grupos.push({aro: "", modelo: "Contadas, sem pedido esperando agora",
-    bikes: orfas.map(function (s) { return {sku: s, cor: "SKU " + s, esperando: 0}; })});
+    bikes: orfas.map(function (s) { return {sku: s, cor: "", esperando: 0}; })});
 
   function el(tag, classe, texto) {
     var e = document.createElement(tag);
@@ -165,13 +167,14 @@
   }
 
   function linha(b, nome) {
-    var div = el("div", "bike"), cor = el("div", "cor", b.cor || "Sem cor");
-    cor.appendChild(el("small", "", (b.esperando ? b.esperando + " esperando" : "nenhum pedido") + " · " + b.sku));
+    var div = el("div", "bike"), info = el("div", "info", b.sku);
+    info.appendChild(el("span", "", b.esperando ? b.esperando + " esperando" : "nenhum pedido"));
+    if (b.cor) info.appendChild(el("small", "", b.cor));
     var menos = el("button", "", "−"), mais = el("button", "mais", "+"), n = el("input");
     menos.type = mais.type = "button";
-    menos.setAttribute("aria-label", "Tirar uma: " + nome + " " + b.cor);
-    mais.setAttribute("aria-label", "Somar uma: " + nome + " " + b.cor);
-    n.setAttribute("aria-label", "Quantas: " + nome + " " + b.cor);
+    menos.setAttribute("aria-label", "Tirar uma: " + b.sku + " " + nome + " " + b.cor);
+    mais.setAttribute("aria-label", "Somar uma: " + b.sku + " " + nome + " " + b.cor);
+    n.setAttribute("aria-label", "Quantas: " + b.sku + " " + nome + " " + b.cor);
     n.type = "text"; n.inputMode = "numeric"; n.maxLength = 3; n.dataset.sku = b.sku;
     function mostrar() {
       var v = contadas[b.sku] || 0;
@@ -194,7 +197,7 @@
     n.onblur = mostrar;
     n.onkeydown = function (ev) { if (ev.key === "Enter") n.blur(); };
     mostrar();
-    [cor, menos, n, mais].forEach(function (x) { div.appendChild(x); });
+    [info, menos, n, mais].forEach(function (x) { div.appendChild(x); });
     return div;
   }
 
