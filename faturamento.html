@@ -78,8 +78,8 @@
     </dl>
     <h2>Líquido por vendedor</h2><div id="vendedores"></div>
     <h2>Base de comissão</h2>
-    <dl><div><dt id="conjunto"></dt><dd id="base"></dd></div>
-      <div><dt>Gabriel (peças)</dt><dd id="gabriel"></dd></div></dl>
+    <dl><div><dt>Bicicletas</dt><dd id="base"></dd></div>
+      <div><dt>Peças/Acessórios</dt><dd id="gabriel"></dd></div></dl>
     <p class="aviso" id="pecas" hidden>As peças devolvidas ainda não foram acertadas na base de comissão. O líquido acima não muda.</p>
     <p class="rodape" id="lido"></p>
   </div>
@@ -127,7 +127,6 @@
     $("liquido").appendChild(criar("small", valor.slice(corte)));
     $("faturado").textContent = reais(m.faturado);
     $("devolucoes").textContent = reais(m.devolucoes);
-    $("conjunto").textContent = m.conjunto;
     $("base").textContent = reais(m.base);
     $("gabriel").textContent = reais(m.gabriel);
     $("pecas").hidden = m.abatidas;
