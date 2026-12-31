@@ -147,6 +147,11 @@
   // devolucao tem rastreio novo; o pedido e o mesmo). A MESMA regra do
   // indice_etiquetas._PEDIDO e do shopee_etiquetas.PADRAO_ID_PEDIDO (ha teste).
   var PEDIDO_SHOPEE = /^\s*(\d{6}[A-Z0-9]{6,10})\s*$/i;
+  // A Braspress, no modo devolucao: o QR da ETIQUETA da caixa (vai so o codigo,
+  // a Lucy monta o endereco) e o do DACTE, o papel. As MESMAS regras do
+  // devolucao_braspress.codigo (ha teste que confere).
+  var BRASPRESS = /^\s*(?:https?:\/\/documentos\.braspress\.com\.br\/getdocs\/)?([0-9A-F]{64}-(\d{6,12})\.\d{12})\s*$/i;
+  var DACTE = /^(?:.*[?&]chCTe=)?\s*(\d{20}57\d{22})(?:&.*)?\s*$/i;
   var params = new URLSearchParams(location.search);
   var EM_DEVOLUCAO = params.get("m") === "dev";
   // O sendData leva ate 4096 bytes. Folga pro cabecalho do JSON.
@@ -177,6 +182,19 @@
   var recusados = [];      // textos de QR que nao sao nossos
   var ultimoVisto = {};    // texto -> hora, pro silencio do repetido
 
+  // No modo devolucao: o codigo que vai pra Lucy, ou null.
+  function codigoDaDevolucao(texto) {
+    var m = DEVOLUCAO.exec(texto) || BRASPRESS.exec(texto) || DACTE.exec(texto);
+    return m ? m[1].toUpperCase() : null;
+  }
+  // Como o codigo aparece na tela: o da Braspress e um hash de 87 letras.
+  function nomeDoCodigo(c) {
+    var b = BRASPRESS.exec(c);
+    if (b) return "Braspress " + b[2];
+    if (DACTE.test(c)) return "DACTE " + parseInt(c.slice(25, 34), 10);
+    return (EM_DEVOLUCAO && PEDIDO_SHOPEE.test(c) ? "Pedido " : "") + c;
+  }
+
   var $ = function (id) { return document.getElementById(id); };
 
   // Dentro do Telegram de verdade o initData vem preenchido... menos quando o
@@ -193,7 +211,7 @@
   if (EM_DEVOLUCAO) {
     document.title = "Devolução Lucy";
     $("titulo").textContent = "📦 Devolução";
-    $("sub").textContent = "Leia o QR da etiqueta da Shopee de cada caixa que VOLTOU. " +
+    $("sub").textContent = "Leia o QR da etiqueta (Shopee ou Braspress) de cada caixa que VOLTOU. " +
       "A Lucy acha a nota de cada uma. No fim, toque em Enviar. " +
       "Pra tirar uma caixa, toque no × dela — mesmo depois de enviada.";
     // a etiqueta de DEVOLUCAO da Shopee: rastreio novo, a Lucy nao conhece -
@@ -290,7 +308,7 @@
   }
   function recuperar() {
     var valido = function (n) {
-      return EM_DEVOLUCAO ? (DEVOLUCAO.test(n) || PEDIDO_SHOPEE.test(n)) : /^\d{4,9}$/.test(n);
+      return EM_DEVOLUCAO ? !!(codigoDaDevolucao(n) || PEDIDO_SHOPEE.test(n)) : /^\d{4,9}$/.test(n);
     };
     try {
       var salvo = JSON.parse(localStorage.getItem(GUARDA) || "{}");
@@ -300,7 +318,7 @@
       tirar = (salvo.tirar || []).filter(valido);
       revEnviada = typeof salvo.revEnviada === "string" ? salvo.revEnviada : null;
       etiquetas = (salvo.etiquetas || []).filter(function (r) {
-        return EM_DEVOLUCAO ? (DEVOLUCAO.test(r) || PEDIDO_SHOPEE.test(r))
+        return EM_DEVOLUCAO ? !!(codigoDaDevolucao(r) || PEDIDO_SHOPEE.test(r))
                             : ETIQUETA.test(r);
       });
     } catch (e) { lidos = []; enviados = []; conhecidos = []; tirar = []; etiquetas = []; }
@@ -389,15 +407,14 @@
     etiquetas.slice().reverse().forEach(function (r) {
       var li = document.createElement("li");
       var esquerda = document.createElement("span");
-      esquerda.textContent = (EM_DEVOLUCAO ? "📦 " : "🏷 ") +
-        (EM_DEVOLUCAO && PEDIDO_SHOPEE.test(r) ? "Pedido " : "") + r;
+      esquerda.textContent = (EM_DEVOLUCAO ? "📦 " : "🏷 ") + nomeDoCodigo(r);
       var origem = document.createElement("span");
       origem.className = "origem";
       origem.textContent = EM_DEVOLUCAO ? "devolver" : "reimprimir etiqueta";
       esquerda.appendChild(origem);
       var tirar = document.createElement("button");
       tirar.textContent = "×";
-      tirar.setAttribute("aria-label", "Tirar a etiqueta " + r);
+      tirar.setAttribute("aria-label", "Tirar a etiqueta " + nomeDoCodigo(r));
       tirar.onclick = function () { tirarEtiqueta(r); };
       li.appendChild(esquerda);
       li.appendChild(tirar);
@@ -427,7 +444,7 @@
     var r = $("recusados");
     r.hidden = recusados.length === 0;
     r.textContent = !recusados.length ? "" : EM_DEVOLUCAO
-      ? recusados.length + " código(s) lido(s) que não são etiqueta da Shopee (ignorados)."
+      ? recusados.length + " código(s) lido(s) que não são etiqueta da Shopee nem da Braspress (ignorados)."
       : recusados.length + " código(s) lido(s) que não são cópia da Lucy nem etiqueta da Shopee (ignorados).";
 
     var mb = tg.MainButton;
@@ -460,8 +477,7 @@
       var esquerda = document.createElement("span");
       var numero = document.createElement("span");
       numero.className = "numero";
-      numero.textContent = !EM_DEVOLUCAO ? n
-        : "📦 " + (PEDIDO_SHOPEE.test(n) ? "Pedido " : "") + n;
+      numero.textContent = !EM_DEVOLUCAO ? n : "📦 " + nomeDoCodigo(n);
       esquerda.appendChild(numero);
       if (saindo) {
         var origem = document.createElement("span");
@@ -471,7 +487,7 @@
       }
       var botao = document.createElement("button");
       botao.textContent = saindo ? "↩" : "×";
-      botao.setAttribute("aria-label", (saindo ? "Manter " : "Tirar ") + n);
+      botao.setAttribute("aria-label", (saindo ? "Manter " : "Tirar ") + nomeDoCodigo(n));
       botao.onclick = function () { saindo ? manter(n) : marcarPraSair(n); };
       li.appendChild(esquerda);
       li.appendChild(botao);
@@ -488,14 +504,14 @@
     }
     guardar();
     desenhar();
-    avisar(numero + " vai sair da lista quando você tocar no botão lá embaixo.");
+    avisar(nomeDoCodigo(numero) + " vai sair da lista quando você tocar no botão lá embaixo.");
   }
 
   function manter(numero) {
     tirar = tirar.filter(function (n) { return n !== numero; });
     guardar();
     desenhar();
-    avisar(numero + " continua na lista.");
+    avisar(nomeDoCodigo(numero) + " continua na lista.");
   }
 
   function tirarNumero(numero) {
@@ -509,7 +525,7 @@
     etiquetas = etiquetas.filter(function (r) { return r !== rastreio; });
     guardar();
     desenhar();
-    avisar("Tirei a etiqueta " + rastreio + ".");
+    avisar("Tirei a etiqueta " + nomeDoCodigo(rastreio) + ".");
   }
 
   // A etiqueta nao tem "ja enviado": reimprimir de novo a mesma pode ser
@@ -518,7 +534,7 @@
   function porEtiqueta(rastreio) {
     if (etiquetas.indexOf(rastreio) >= 0) {
       sinal("warning");
-      avisar("A etiqueta " + rastreio + " já estava na lista.", "erro");
+      avisar("A etiqueta " + nomeDoCodigo(rastreio) + " já estava na lista.", "erro");
       return;
     }
     // devolucao: marcada pra sair e bipada - a caixa esta na mao, entao fica
@@ -536,7 +552,7 @@
     }
     guardar();
     sinal("success");
-    avisar(EM_DEVOLUCAO ? "📦 " + rastreio + " → devolver"
+    avisar(EM_DEVOLUCAO ? "📦 " + nomeDoCodigo(rastreio) + " → devolver"
                         : "🏷 Etiqueta " + rastreio + " → reimprimir", "ok");
     desenhar();
   }
@@ -587,16 +603,16 @@
     if (agora - antes < SILENCIO_MS) return;   // o mesmo QR, ainda na camera
 
     if (EM_DEVOLUCAO) {
-      var dev = DEVOLUCAO.exec(texto || "");
+      var dev = codigoDaDevolucao(texto || "");
       if (dev) {
-        porEtiqueta(dev[1].toUpperCase());
+        porEtiqueta(dev);
         return;
       }
       recusados.push(texto);
       sinal("error");
       avisar(CONTEUDO.test(texto || "")
-             ? "Isso é a cópia. Na devolução, leia o QR da ETIQUETA da Shopee."
-             : "Esse código não é de uma etiqueta da Shopee.", "erro");
+             ? "Isso é a cópia. Na devolução, leia o QR da ETIQUETA."
+             : "Esse código não é de uma etiqueta da Shopee nem da Braspress.", "erro");
       desenhar();
       return;
     }
@@ -624,7 +640,7 @@
       return;
     }
     tg.showScanQrPopup({text: EM_DEVOLUCAO
-      ? "Aponte para o QR da etiqueta da Shopee da caixa que voltou"
+      ? "Aponte para o QR da etiqueta da caixa que voltou"
       : "Aponte para o QR da cópia (ou da etiqueta, pra reimprimir)"}, aoLer);
   };
 
