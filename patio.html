@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Pátio Lucy</title>
+<!--
+  A pagina da CONTAGEM DO PATIO: um Mini App do Telegram. O original mora aqui;
+  a publicada e a copia no GitHub Pages, ao lado da bipagem. Ver docs/patio.md.
+
+  Ela so conta. A lista das bicicletas com pedido esperando chega no endereco,
+  depois do `#` (essa parte nao vai pro site, que e publico; e so SKU, modelo,
+  cor e quantas), e o Enviar devolve {sku: quantas} pela conversa. Quem escolhe
+  os pedidos e a Lucy, com a tela relida na hora.
+
+  A contagem e guardada no aparelho a cada toque, por contagem (`?s=`): quem
+  anda pelo patio fecha a pagina sem querer, recebe ligacao, fica sem bateria.
+-->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --fundo: var(--tg-theme-bg-color, #ffffff);
+    --texto: var(--tg-theme-text-color, #1b1b1f);
+    --apagado: var(--tg-theme-hint-color, #73737c);
+    --cartao: var(--tg-theme-secondary-bg-color, #f2f2f6);
+    --botao: var(--tg-theme-button-color, #2f7de1);
+    --botao-texto: var(--tg-theme-button-text-color, #ffffff);
+    --linha: color-mix(in srgb, var(--texto) 14%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--fundo); color: var(--texto);
+    font: 16px/1.35 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 0 16px 32px; }
+  header { position: sticky; top: 0; z-index: 1; background: var(--fundo); padding: 12px 0 8px;
+    border-bottom: 1px solid var(--linha); }
+  .total { display: flex; align-items: baseline; gap: 8px; }
+  .total b { font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .total span { color: var(--apagado); font-size: 14px; }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--botao); outline-offset: 2px; }
+  .filtros { display: flex; gap: 8px; overflow-x: auto; margin: 10px -16px 0; padding: 2px 16px;
+    scrollbar-width: none; }
+  .filtros::-webkit-scrollbar { display: none; }
+  .filtros button { flex: none; min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--cartao); }
+  .filtros button[aria-pressed="true"] { background: var(--botao); color: var(--botao-texto); font-weight: 600; }
+  .dica { color: var(--apagado); font-size: 14px; margin: 12px 0 0; }
+  h2 { font-size: 16px; margin: 20px 0 4px; }
+  .bike { display: flex; align-items: center; gap: 8px; min-height: 64px; border-bottom: 1px solid var(--linha); }
+  .bike .cor { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+  .bike small { display: block; color: var(--apagado); font-size: 13px; font-weight: 400; }
+  .bike button { flex: none; width: 48px; height: 48px; border-radius: 12px; background: var(--cartao);
+    font-size: 24px; line-height: 1; user-select: none; -webkit-user-select: none; }
+  .bike button.mais { background: var(--botao); color: var(--botao-texto); }
+  .bike button:disabled { opacity: .35; cursor: default; }
+  .bike input { flex: none; width: 52px; height: 48px; text-align: center; font-size: 20px; font-weight: 600;
+    border: 0; border-radius: 12px; background: transparent; font-variant-numeric: tabular-nums; padding: 0; }
+  .bike input.zero { color: var(--apagado); font-weight: 400; }
+  .limpar { margin-top: 20px; min-height: 44px; padding: 0; background: none; color: var(--apagado);
+    text-decoration: underline; }
+  .fora { padding: 32px 20px; text-align: center; color: var(--apagado); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="app" hidden>
+  <header>
+    <div class="total" aria-live="polite"><b id="total">0</b><span id="rotulo"></span></div>
+    <div class="filtros" id="filtros"></div>
+  </header>
+  <p class="dica">Conte só as que ainda não foram faturadas. Toque no número para digitar.</p>
+  <div id="lista"></div>
+  <button type="button" class="limpar" id="limpar" hidden></button>
+</main>
+<div class="fora" id="fora" hidden></div>
+
+<script>
+(function () {
+  "use strict";
+  var MAXIMO = 999, LIMITE_BYTES = 4000;   // o sendData leva ate 4096
+  var $ = function (id) { return document.getElementById(id); };
+  var tg = window.Telegram && window.Telegram.WebApp;
+  function fora(texto) { $("fora").textContent = texto; $("fora").hidden = false; }
+
+  if (!tg || !tg.platform || tg.platform === "unknown") {
+    fora("Esta página só funciona aberta pelo botão Contar o pátio da Lucy, no Telegram.");
+    return;
+  }
+  tg.ready();
+  tg.expand();
+
+  // 'aro,modelo|sku,cor,esperando;...~aro,modelo|...' (patio.url_da_pagina)
+  function lerEndereco() {
+    var m = /[#&?]p=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (!m) return null;
+    try {
+      var cru = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+      var texto = new TextDecoder().decode(Uint8Array.from(cru, function (c) { return c.charCodeAt(0); }));
+      return texto.split("~").map(function (g) {
+        var partes = g.split("|"), topo = partes[0].split(",");
+        return {aro: topo[0], modelo: topo[1], bikes: partes[1].split(";").map(function (b) {
+          var c = b.split(",");
+          return {sku: c[0], cor: c[1], esperando: Number(c[2])};
+        })};
+      });
+    } catch (e) { return null; }
+  }
+  var sessao = new URLSearchParams(location.search).get("s") || "";
+  var grupos = lerEndereco();
+  if (!grupos || !/^[0-9a-f]{12}$/.test(sessao)) {
+    fora("A lista não chegou à página. Mande patio para a Lucy e toque em Contar o pátio de novo.");
+    return;
+  }
+
+  var GUARDA = "patio-lucy-v1:";
+  var contadas = {}, filtro = "todas";
+  try {
+    // so a contagem de agora: as de antes nao servem mais pra nada
+    Object.keys(localStorage).forEach(function (k) {
+      if (k.indexOf(GUARDA) === 0 && k !== GUARDA + sessao) localStorage.removeItem(k);
+    });
+    contadas = JSON.parse(localStorage.getItem(GUARDA + sessao)) || {};
+  } catch (e) { contadas = {}; }
+
+  // Contada que saiu da lista (os pedidos dela foram faturados no meio): continua
+  // a vista. Sumir com ela mudaria o total sem ninguem ver
+  var naLista = {};
+  grupos.forEach(function (g) { g.bikes.forEach(function (b) { naLista[b.sku] = true; }); });
+  var orfas = Object.keys(contadas).filter(function (s) { return !naLista[s]; });
+  if (orfas.length) grupos.push({aro: "", modelo: "Contadas, sem pedido esperando agora",
+    bikes: orfas.map(function (s) { return {sku: s, cor: "SKU " + s, esperando: 0}; })});
+
+  function el(tag, classe, texto) {
+    var e = document.createElement(tag);
+    if (classe) e.className = classe;
+    if (texto != null) e.textContent = texto;
+    return e;
+  }
+  function pacote() { return JSON.stringify({tipo: "patio", s: sessao, c: contadas}); }
+  function total() {
+    return Object.keys(contadas).reduce(function (t, s) { return t + contadas[s]; }, 0);
+  }
+
+  function por(sku, n) {
+    n = Math.max(0, Math.min(MAXIMO, Math.floor(n) || 0));
+    if (n) contadas[sku] = n; else delete contadas[sku];
+    try { localStorage.setItem(GUARDA + sessao, JSON.stringify(contadas)); } catch (e) {}
+    rodape();
+    return n;
+  }
+
+  function rodape() {
+    var t = total(), skus = Object.keys(contadas).length;
+    $("total").textContent = t;
+    $("rotulo").textContent = (t === 1 ? "bicicleta contada" : "bicicletas contadas") +
+      (skus > 1 ? ", " + skus + " tipos" : "");
+    $("limpar").hidden = !t;
+    $("limpar").textContent = "Zerar a contagem";
+    confirmaZerar = false;
+    if (t && new TextEncoder().encode(pacote()).length <= LIMITE_BYTES) {
+      tg.MainButton.setText("Enviar " + t + (t === 1 ? " bicicleta" : " bicicletas") + " para a Lucy");
+      tg.MainButton.show();
+    } else tg.MainButton.hide();
+  }
+
+  function linha(b, nome) {
+    var div = el("div", "bike"), cor = el("div", "cor", b.cor || "Sem cor");
+    cor.appendChild(el("small", "", (b.esperando ? b.esperando + " esperando" : "nenhum pedido") + " · " + b.sku));
+    var menos = el("button", "", "−"), mais = el("button", "mais", "+"), n = el("input");
+    menos.type = mais.type = "button";
+    menos.setAttribute("aria-label", "Tirar uma: " + nome + " " + b.cor);
+    mais.setAttribute("aria-label", "Somar uma: " + nome + " " + b.cor);
+    n.setAttribute("aria-label", "Quantas: " + nome + " " + b.cor);
+    n.type = "text"; n.inputMode = "numeric"; n.maxLength = 3; n.dataset.sku = b.sku;
+    function mostrar() {
+      var v = contadas[b.sku] || 0;
+      n.value = v; n.className = v ? "" : "zero"; menos.disabled = !v; mais.disabled = v >= MAXIMO;
+    }
+    function tocar(d) {
+      por(b.sku, (contadas[b.sku] || 0) + d);
+      mostrar();
+      try { tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
+    }
+    menos.onclick = function () { tocar(-1); };
+    mais.onclick = function () { tocar(1); };
+    n.onfocus = function () { n.select(); };
+    n.oninput = function () {
+      n.value = n.value.replace(/\D/g, "");
+      por(b.sku, Number(n.value));
+      n.className = Number(n.value) ? "" : "zero";
+      menos.disabled = !contadas[b.sku]; mais.disabled = contadas[b.sku] >= MAXIMO;
+    };
+    n.onblur = mostrar;
+    n.onkeydown = function (ev) { if (ev.key === "Enter") n.blur(); };
+    mostrar();
+    [cor, menos, n, mais].forEach(function (x) { div.appendChild(x); });
+    return div;
+  }
+
+  function desenhar() {
+    var aros = [];
+    grupos.forEach(function (g) { if (g.aro && aros.indexOf(g.aro) < 0) aros.push(g.aro); });
+    var f = $("filtros");
+    var rolagem = f.scrollLeft;
+    f.textContent = "";
+    [["todas", "Todas"], ["contadas", "Contadas"]].concat(aros.map(function (a) { return [a, "Aro " + a]; }))
+      .forEach(function (x) {
+        var b = el("button", "", x[1]);
+        b.type = "button";
+        b.setAttribute("aria-pressed", String(filtro === x[0]));
+        b.onclick = function () { filtro = x[0]; desenhar(); scrollTo(0, 0); };
+        f.appendChild(b);
+      });
+    f.scrollLeft = rolagem;
+    var lista = $("lista");
+    lista.textContent = "";
+    grupos.forEach(function (g) {
+      var bikes = g.bikes.filter(function (b) {
+        return filtro === "todas" || (filtro === "contadas" ? contadas[b.sku] : g.aro === filtro);
+      });
+      if (!bikes.length) return;
+      var nome = (g.aro ? "Aro " + g.aro + " " : "") + g.modelo;
+      lista.appendChild(el("h2", "", nome));
+      bikes.forEach(function (b) { lista.appendChild(linha(b, nome)); });
+    });
+    if (!lista.firstChild) lista.appendChild(el("p", "dica", "Nada contado ainda."));
+    rodape();
+  }
+
+  var confirmaZerar = false;
+  $("limpar").onclick = function () {
+    if (!confirmaZerar) {
+      confirmaZerar = true;
+      $("limpar").textContent = "Toque de novo para zerar as " + total();
+      return;
+    }
+    Object.keys(contadas).forEach(function (s) { por(s, 0); });
+    desenhar();
+  };
+  // a guarda fica: enviar de novo, corrigido, e o caminho de quem contou errado
+  tg.MainButton.onClick(function () { if (total()) tg.sendData(pacote()); });
+
+  $("app").hidden = false;
+  desenhar();
+})();
+</script>
+</body>
+</html>
