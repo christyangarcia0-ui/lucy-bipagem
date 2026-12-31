@@ -9,6 +9,12 @@
   A pagina da CONTAGEM DO PATIO: um Mini App do Telegram. O original mora aqui;
   a publicada e a copia no GitHub Pages, ao lado da bipagem. Ver docs/patio.md.
 
+  Dois modos, pelo endereco do botao:
+  - `#k=&a=` (patio_servidor.py): fala com a Lucy. Abre, mostra a leitura
+    andando, conta, envia e mostra o resultado, sem fechar;
+  - `#p=` (a reserva, sem o servidor): a lista ja vem no endereco e o Enviar
+    fecha a pagina. E o que o resto deste comentario descreve.
+
   Ela so conta. A lista das bicicletas com pedido esperando chega no endereco,
   depois do `#` (essa parte nao vai pro site, que e publico; e so SKU, modelo,
   cor e quantas), e o Enviar devolve {sku: quantas} pela conversa. Quem escolhe
@@ -61,6 +67,30 @@
   .bike input.zero { color: var(--apagado); font-weight: 400; }
   .limpar { margin-top: 20px; min-height: 44px; padding: 0; background: none; color: var(--apagado);
     text-decoration: underline; }
+  .espera { max-width: 420px; margin: 0 auto; padding: 48px 20px 24px; }
+  .espera h1, .fim h1 { font-size: 22px; line-height: 1.25; margin: 0 0 16px; }
+  .espera ol { list-style: none; margin: 0; padding: 0; }
+  .espera li { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--apagado); }
+  .espera li::before { content: ""; flex: none; width: 22px; height: 22px; border-radius: 50%;
+    border: 2px solid var(--linha); }
+  .espera li.feito, .espera li.agora { color: var(--texto); }
+  .espera li.feito::before { content: "✓"; border-color: var(--botao); background: var(--botao);
+    color: var(--botao-texto); font-size: 13px; line-height: 18px; text-align: center; }
+  .espera li.agora { font-weight: 600; }
+  .espera li.agora::before { border-color: var(--botao); border-right-color: transparent;
+    animation: gira 0.9s linear infinite; }
+  @keyframes gira { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .espera li.agora::before { animation: none; } }
+  .espera p, .fim p { color: var(--apagado); font-size: 14px; margin: 12px 0 0; }
+  .principal { width: 100%; min-height: 48px; margin-top: 20px; border-radius: 12px; font-weight: 600;
+    background: var(--botao); color: var(--botao-texto); }
+  .fim { max-width: 560px; margin: 0 auto; padding: 24px 16px 32px; }
+  .fim ul { list-style: none; margin: 0; padding: 0; }
+  .fim li { padding: 10px 0; border-bottom: 1px solid var(--linha); overflow-wrap: anywhere; }
+  .fim li b { font-variant-numeric: tabular-nums; }
+  .fim li small { display: block; color: var(--apagado); font-size: 14px; }
+  .reler { background: none; padding: 0; min-height: 40px; color: var(--apagado); font-size: 14px;
+    text-decoration: underline; }
   .fora { padding: 32px 20px; text-align: center; color: var(--apagado); }
   [hidden] { display: none !important; }
 </style>
@@ -72,9 +102,16 @@
     <div class="filtros" id="filtros"></div>
   </header>
   <p class="dica">Conte só as que ainda não foram faturadas. Toque no número para digitar.</p>
+  <button type="button" class="reler" id="reler" hidden></button>
+  <p class="dica" id="ilegiveis" hidden></p>
   <div id="lista"></div>
   <button type="button" class="limpar" id="limpar" hidden></button>
 </main>
+<section class="espera" id="espera" hidden aria-live="polite">
+  <h1 id="titulo"></h1><ol id="passos"></ol><p id="aviso" hidden></p>
+  <button type="button" class="principal" id="tentar" hidden>Tentar de novo</button>
+</section>
+<section class="fim" id="fim" hidden></section>
 <div class="fora" id="fora" hidden></div>
 
 <script>
@@ -108,15 +145,22 @@
       });
     } catch (e) { return null; }
   }
+  function parametro(nome) {
+    var m = new RegExp("[#&]" + nome + "=([^&]+)").exec(location.hash);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+  var CHAVE = parametro("k"), LUCY = parametro("a");
+  var direto = !!CHAVE && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(LUCY);
   var sessao = new URLSearchParams(location.search).get("s") || "";
-  var grupos = lerEndereco();
-  if (!grupos || !/^[0-9a-f]{12}$/.test(sessao)) {
+  var grupos = direto ? [] : lerEndereco();
+  if (!direto && (!grupos || !/^[0-9a-f]{12}$/.test(sessao))) {
     fora("A lista não chegou à página. Mande patio para a Lucy e toque em Contar o pátio de novo.");
     return;
   }
 
   var GUARDA = "patio-lucy-v1:";
-  var contadas = {}, filtro = "todas";
+  var contadas = {}, filtro = "todas", contando = false;
+  function carregarContagem() {
   try {
     // so a contagem de agora: as de antes nao servem mais pra nada
     Object.keys(localStorage).forEach(function (k) {
@@ -132,6 +176,7 @@
   var orfas = Object.keys(contadas).filter(function (s) { return !naLista[s]; });
   if (orfas.length) grupos.push({aro: "", modelo: "Contadas, sem pedido esperando agora",
     bikes: orfas.map(function (s) { return {sku: s, cor: "", esperando: 0}; })});
+  }
 
   function el(tag, classe, texto) {
     var e = document.createElement(tag);
@@ -157,6 +202,7 @@
     $("total").textContent = t;
     $("rotulo").textContent = (t === 1 ? "bicicleta contada" : "bicicletas contadas") +
       (skus > 1 ? ", " + skus + " tipos" : "");
+    if (!contando) return;
     $("limpar").hidden = !t;
     $("limpar").textContent = "Zerar a contagem";
     confirmaZerar = false;
@@ -242,10 +288,177 @@
     desenhar();
   };
   // a guarda fica: enviar de novo, corrigido, e o caminho de quem contou errado
-  tg.MainButton.onClick(function () { if (total()) tg.sendData(pacote()); });
+  tg.MainButton.onClick(function () {
+    if (!contando) { tg.close(); return; }          // na tela do resultado
+    if (!total()) return;
+    if (direto) enviar(); else tg.sendData(pacote());
+  });
 
-  $("app").hidden = false;
-  desenhar();
+  function so(id) {
+    ["app", "espera", "fim", "fora"].forEach(function (x) { $(x).hidden = x !== id; });
+    contando = id === "app";
+    if (!contando) tg.MainButton.hide();
+  }
+  function contar() { so("app"); desenhar(); }
+
+  if (!direto) { carregarContagem(); contar(); return; }
+
+  // ---- o modo que fala com a Lucy ----
+  var PASSOS = {janela: "Abrir o NetOne", filtros: "Filtrar Shopee em Expedição",
+    busca: "Buscar os pedidos", itens: "Ler as bicicletas"};
+  var ORDEM = Object.keys(PASSOS), enviando = false, vez = 0, falhas = 0;
+
+  function pedir(caminho, dados) {
+    var corpo = {k: CHAVE}, parar = new AbortController();
+    Object.keys(dados || {}).forEach(function (x) { corpo[x] = dados[x]; });
+    var relogio = setTimeout(function () { parar.abort(); }, 15000);
+    // text/plain dispensa a consulta previa do navegador
+    return fetch(LUCY + "/patio/" + caminho, {method: "POST", body: JSON.stringify(corpo),
+      headers: {"Content-Type": "text/plain"}, signal: parar.signal, cache: "no-store"})
+      .then(function (r) {
+        if (r.status === 403) return {fase: "barrado"};
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      }).finally(function () { clearTimeout(relogio); });
+  }
+
+  function esperar(passo, aviso) {
+    so("espera");
+    $("titulo").textContent = enviando ? "Escolhendo os pedidos" : "Lendo os pedidos em Expedição";
+    var n = ORDEM.indexOf(passo), ol = $("passos");
+    ol.textContent = "";
+    ORDEM.forEach(function (p, i) { ol.appendChild(el("li", i < n ? "feito" : i === n ? "agora" : "", PASSOS[p])); });
+    ol.hidden = false;
+    $("aviso").textContent = aviso || "";
+    $("aviso").hidden = !aviso;
+    $("tentar").hidden = true;
+  }
+
+  function parou(titulo, texto, rotulo, acao) {
+    so("espera");
+    $("titulo").textContent = titulo;
+    $("passos").hidden = true;
+    $("aviso").textContent = texto;
+    $("aviso").hidden = false;
+    $("tentar").hidden = !acao;
+    $("tentar").textContent = rotulo || "Tentar de novo";
+    $("tentar").onclick = acao;
+  }
+
+  function semLucy() {
+    parou("Não consegui falar com a Lucy", (enviando ? "Sua contagem está guardada aqui. " : "") +
+      "Confira a internet do celular. Se continuar, mande na conversa: patio conversa",
+      "Tentar de novo", enviando ? enviar : function () { abrir(false); });
+  }
+
+  // `minha` descarta a resposta de um pedido que a pessoa ja trocou por outro
+  function seguir(minha) {
+    setTimeout(function () {
+      if (minha !== vez) return;
+      pedir("estado").then(function (r) { if (minha === vez) { falhas = 0; tratar(r, minha); } },
+        function () {
+          if (minha !== vez) return;
+          // uma falha no caminho nao derruba: o patio tem ponto sem sinal
+          if (++falhas > 6) semLucy(); else seguir(minha);
+        });
+    }, 900);
+  }
+
+  function agrupar(lista) {
+    var saida = [], onde = {};
+    lista.forEach(function (i) {
+      var k = i.aro + "|" + i.modelo;
+      if (!onde[k]) saida.push(onde[k] = {aro: i.aro, modelo: i.modelo, bikes: []});
+      onde[k].bikes.push({sku: i.sku, cor: i.cor, esperando: i.esperando});
+    });
+    return saida;
+  }
+
+  function tratar(r, minha) {
+    if (r.fase === "fila" || r.fase === "lendo") {
+      esperar(r.passo || "", r.espera ? "Esperando: " + r.espera
+        : r.depois_de && r.depois_de.indexOf("patio") < 0 ? "Na fila: a Lucy está terminando '" + r.depois_de + "'."
+        : r.tentativa === 2 ? "A primeira leitura falhou. Tentando de novo." : "");
+      seguir(minha);
+    } else if (r.fase === "pronta") {
+      sessao = r.id;
+      grupos = agrupar(r.lista);
+      carregarContagem();
+      if (!grupos.length) {
+        parou("Nenhuma bicicleta esperando", "Nenhum pedido da Shopee em Expedição espera bicicleta agora.",
+          "Ler de novo", function () { abrir(true); });
+        return;
+      }
+      $("reler").hidden = false;
+      $("reler").textContent = "Lista lida às " + r.lida + ". Atualizar";
+      $("ilegiveis").hidden = !r.ilegiveis;
+      $("ilegiveis").textContent = r.ilegiveis + " pedido(s) ficaram fora da lista: a tela não os mostrou inteiros.";
+      contar();
+    } else if (r.fase === "resultado") {
+      resultado(r);
+    } else if (r.fase === "vencida") {
+      parou("Essa contagem não vale mais", "Ela é de outro dia, foi encerrada ou já foi usada.",
+        "Começar outra", function () { abrir(false); });
+    } else if (r.fase === "barrado") {
+      parou("Sem permissão", "Seu acesso ao pátio não está liberado, ou este botão é antigo. Mande menu na conversa.");
+    } else if (r.fase === "nada") {
+      parou("A Lucy reiniciou no meio", enviando ? "Sua contagem está guardada aqui." : "Nada se perdeu.",
+        "Tentar de novo", enviando ? enviar : function () { abrir(false); });
+    } else {
+      parou("Não deu certo", r.texto || "Nada mudou.", "Tentar de novo",
+        enviando ? enviar : function () { abrir(false); });
+    }
+  }
+
+  function comecar(caminho, dados) {
+    var minha = ++vez;
+    falhas = 0;
+    esperar("", "");
+    pedir(caminho, dados).then(function (r) { if (minha === vez) tratar(r, minha); },
+      function () { if (minha === vez) semLucy(); });
+  }
+  function abrir(reler) { enviando = false; comecar("abrir", {reler: reler}); }
+  function enviar() { enviando = true; comecar("enviar", {s: sessao, c: contadas}); }
+
+  function resultado(r) {
+    so("fim");
+    var f = $("fim"), n = r.pedidos.length;
+    f.textContent = "";
+    function bloco(titulo, itens) {
+      f.appendChild(el("h2", "", titulo));
+      var ul = el("ul");
+      itens.forEach(function (x) {
+        var li = el("li");
+        li.appendChild(el("b", "", x[0]));
+        if (x[1]) li.appendChild(el("small", "", x[1]));
+        ul.appendChild(li);
+      });
+      f.appendChild(ul);
+    }
+    f.appendChild(el("h1", "", n ? n + (n === 1 ? " pedido pronto" : " pedidos prontos") + " para faturar"
+      : "Nenhum pedido para faturar com essas"));
+    var sobram = r.sobra.reduce(function (t, x) { return t + x.n; }, 0);
+    if (sobram) bloco("Sobraram sem pedido: " + sobram, r.sobra.map(function (x) {
+      return [x.n + "x " + x.sku, x.nome]; }));
+    else f.appendChild(el("p", "", "Não sobrou nenhuma: todas as contadas têm pedido."));
+    if (n) bloco("Pedidos, do mais antigo ao mais novo", r.pedidos.map(function (x) {
+      return [x.numero, x.data + " · " + x.itens]; }));
+    if (r.fora.length) bloco("Ficaram de fora: " + r.fora.length, r.fora.map(function (x) {
+      return [x.numero, x.motivo]; }));
+    if (r.esperando) f.appendChild(el("p", "", r.esperando + " pedido(s) seguem esperando bicicleta."));
+    if (r.soltas) f.appendChild(el("p", "", r.soltas + " linha(s) da tela com o pedido ilegível ficaram de fora."));
+    if (n) f.appendChild(el("p", "", "Nada foi faturado. Os botões estão na conversa."));
+    var b = el("button", "principal", "Corrigir a contagem");
+    b.type = "button";
+    b.onclick = contar;
+    f.appendChild(b);
+    scrollTo(0, 0);
+    tg.MainButton.setText(n ? "Ir para a conversa" : "Fechar");
+    tg.MainButton.show();
+  }
+
+  $("reler").onclick = function () { abrir(true); };
+  abrir(false);
 })();
 </script>
 </body>
