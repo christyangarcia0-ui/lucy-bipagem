@@ -43,6 +43,7 @@
   .total { display: flex; align-items: baseline; gap: 8px; }
   .total b { font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
   .total span { color: var(--apagado); font-size: 14px; }
+  .lido { margin-top: 4px; font-size: 14px; }
   button, input { font: inherit; color: inherit; }
   button { border: 0; cursor: pointer; touch-action: manipulation; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--botao); outline-offset: 2px; }
@@ -99,6 +100,7 @@
 <main id="app" hidden>
   <header>
     <div class="total" aria-live="polite"><b id="total">0</b><span id="rotulo"></span></div>
+    <div class="lido" id="lido"></div>
     <div class="filtros" id="filtros"></div>
   </header>
   <p class="dica">Conte só as que ainda não foram faturadas. Toque no número para digitar.</p>
@@ -201,8 +203,9 @@
     var t = total(), skus = Object.keys(contadas).length;
     $("total").textContent = t;
     $("rotulo").textContent = (t === 1 ? "bicicleta contada" : "bicicletas contadas") +
-      (skus > 1 ? ", " + skus + " tipos" : "");
+      (skus > 1 ? ", " + skus + " SKUs" : "");
     if (!contando) return;
+    numeros();
     $("limpar").hidden = !t;
     $("limpar").textContent = "Zerar a contagem";
     confirmaZerar = false;
@@ -247,16 +250,35 @@
     return div;
   }
 
+  // Quantos SKUs em cada filtro, e o total que a leitura trouxe. A linha que
+  // ganha contagem continua em Pendentes ate trocar de filtro: sumir debaixo do
+  // dedo faria o proximo toque cair na bicicleta de baixo
+  function numeros() {
+    var skus = 0, bikes = 0, feitas = 0;
+    grupos.forEach(function (g) { g.bikes.forEach(function (b) {
+      if (b.esperando) { skus++; bikes += b.esperando; }
+      if (contadas[b.sku]) feitas++;
+    }); });
+    var todos = grupos.reduce(function (t, g) { return t + g.bikes.length; }, 0);
+    $("lido").textContent = "Lido em Expedição: " + bikes + (bikes === 1 ? " bicicleta em " : " bicicletas em ") +
+      skus + (skus === 1 ? " SKU" : " SKUs");
+    [["pendentes", "Pendentes", todos - feitas], ["contadas", "Contadas", feitas]].forEach(function (x) {
+      var b = document.querySelector('[data-filtro="' + x[0] + '"]');
+      if (b) b.textContent = x[1] + " " + x[2];
+    });
+  }
+
   function desenhar() {
     var aros = [];
     grupos.forEach(function (g) { if (g.aro && aros.indexOf(g.aro) < 0) aros.push(g.aro); });
     var f = $("filtros");
     var rolagem = f.scrollLeft;
     f.textContent = "";
-    [["todas", "Todas"], ["contadas", "Contadas"]].concat(aros.map(function (a) { return [a, "Aro " + a]; }))
+    [["todas", "Todas"], ["pendentes", "Pendentes"], ["contadas", "Contadas"]].concat(aros.map(function (a) { return [a, "Aro " + a]; }))
       .forEach(function (x) {
         var b = el("button", "", x[1]);
         b.type = "button";
+        b.dataset.filtro = x[0];
         b.setAttribute("aria-pressed", String(filtro === x[0]));
         b.onclick = function () { filtro = x[0]; desenhar(); scrollTo(0, 0); };
         f.appendChild(b);
@@ -266,14 +288,16 @@
     lista.textContent = "";
     grupos.forEach(function (g) {
       var bikes = g.bikes.filter(function (b) {
-        return filtro === "todas" || (filtro === "contadas" ? contadas[b.sku] : g.aro === filtro);
+        return filtro === "todas" || (filtro === "contadas" ? contadas[b.sku]
+          : filtro === "pendentes" ? !contadas[b.sku] : g.aro === filtro);
       });
       if (!bikes.length) return;
       var nome = (g.aro ? "Aro " + g.aro + " " : "") + g.modelo;
       lista.appendChild(el("h2", "", nome));
       bikes.forEach(function (b) { lista.appendChild(linha(b, nome)); });
     });
-    if (!lista.firstChild) lista.appendChild(el("p", "dica", "Nada contado ainda."));
+    if (!lista.firstChild) lista.appendChild(el("p", "dica", filtro === "pendentes" ? "Todas já têm contagem."
+      : "Nada contado ainda."));
     rodape();
   }
 
