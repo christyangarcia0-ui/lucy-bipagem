@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<!--
+  O faturamento do mes, com o orb da Lucy (faturamento.py).
+
+  Esta pagina e PUBLICA e nao tem numero nem nome nenhum: tudo chega no endereco,
+  depois do #, que o navegador nao manda ao site. So mostra; nao devolve nada.
+
+  O orb e o console_orb.js, publicado ao lado com o three.module.min.js. O
+  importmap abaixo troca o endereco que ele importa ("/vendor/...", o do console).
+  Celular sem isso, ou sem WebGL, fica com o orb de CSS.
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Faturamento</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="importmap">{"imports": {"/vendor/three.module.min.js": "./three.module.min.js"}}</script>
+<style>
+  /* sempre escuro: o plasma do orb e luz somada, e sobre claro ele some */
+  :root { color-scheme: dark; --fundo: #090909; --texto: #ede9f5; --fraco: #b1a9c2;
+    --linha: rgba(176, 38, 255, .28); --ciano: #22d3ee; --roxo: #9d5cff; --alerta: #ffc46b; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { background: var(--fundo); color: var(--texto); line-height: 1.45;
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+  main { max-width: 480px; margin: 0 auto; padding: 8px 20px calc(32px + env(safe-area-inset-bottom)); }
+  .orb-palco { position: relative; width: min(64vw, 36vh, 270px); aspect-ratio: 1; margin: 0 auto; }
+  .orb-palco canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    filter: saturate(1.34) contrast(1.1) brightness(1.08); }
+  .orb-palco.sem-webgl canvas { display: none; }
+  .orb-palco.sem-webgl::before { content: ""; position: absolute; inset: 15%; border-radius: 50%;
+    background: radial-gradient(circle at 38% 34%, #d9f7ff 0, #22d3ee 16%, #7c3abe 52%, #2a1050 78%, #120720 100%);
+    box-shadow: 0 0 60px 8px rgba(176, 38, 255, .4); }
+  .mes { display: flex; align-items: center; justify-content: center; gap: 4px; }
+  .mes h1 { font-size: 17px; font-weight: 600; min-width: 168px; text-align: center; }
+  .mes button { width: 48px; height: 48px; border: 0; border-radius: 50%; background: none; color: var(--ciano);
+    font: inherit; font-size: 26px; line-height: 1; cursor: pointer; }
+  .mes button:disabled { visibility: hidden; }
+  :focus-visible { outline: 2px solid var(--ciano); outline-offset: -4px; }
+  .heroi { text-align: center; margin-top: 4px; }
+  .heroi p { color: var(--fraco); font-size: 15px; }
+  .heroi strong { display: block; font-size: clamp(31px, 10.4vw, 44px); line-height: 1.15; font-weight: 700;
+    letter-spacing: -.03em; white-space: nowrap; }
+  .heroi small { font-size: .55em; font-weight: 600; letter-spacing: 0; color: var(--fraco); }
+  h2 { font-size: 15px; font-weight: 600; margin: 28px 0 4px; }
+  dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0;
+    border-bottom: 1px solid var(--linha); }
+  dt { color: var(--fraco); } dd { white-space: nowrap; font-weight: 600; }
+  .vendedor { padding: 11px 0 0; }
+  .vendedor div { display: flex; justify-content: space-between; gap: 16px; }
+  .vendedor span { color: var(--fraco); }
+  .vendedor b { font-weight: 600; white-space: nowrap; }
+  .vendedor i { display: block; height: 6px; margin-top: 7px; border-radius: 3px; background: var(--roxo); min-width: 3px; }
+  .aviso { margin-top: 16px; padding: 12px 14px; border-radius: 10px; font-size: 15px;
+    background: rgba(255, 196, 107, .12); color: var(--alerta); }
+  .rodape { margin-top: 24px; text-align: center; color: var(--fraco); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="orb-palco" id="palco"><canvas id="orb" aria-hidden="true"></canvas></div>
+  <section id="fora" class="heroi" hidden><h1>Abra pela Lucy</h1>
+    <p>Toque em Faturamento na conversa com ela, no Telegram.</p></section>
+  <div id="tudo" hidden>
+    <div class="mes">
+      <button type="button" id="antes" aria-label="Mês anterior">‹</button>
+      <h1 id="mes" aria-live="polite"></h1>
+      <button type="button" id="depois" aria-label="Mês seguinte">›</button>
+    </div>
+    <div class="heroi"><p>Líquido, já sem as devoluções</p><strong id="liquido"></strong></div>
+    <p class="aviso" id="velho" hidden>Não consegui ler o ECOMMERCE agora. Este é o último número guardado.</p>
+    <dl style="margin-top:16px">
+      <div><dt>Faturado</dt><dd id="faturado"></dd></div>
+      <div><dt>Devoluções</dt><dd id="devolucoes"></dd></div>
+    </dl>
+    <h2>Líquido por vendedor</h2><div id="vendedores"></div>
+    <h2>Base de comissão</h2>
+    <dl><div><dt id="conjunto"></dt><dd id="base"></dd></div>
+      <div><dt>Gabriel (peças)</dt><dd id="gabriel"></dd></div></dl>
+    <p class="aviso" id="pecas" hidden>As peças devolvidas ainda não foram acertadas na base de comissão. O líquido acima não muda.</p>
+    <p class="rodape" id="lido"></p>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    tg.ready(); tg.expand();
+    try { tg.setHeaderColor("#090909"); tg.setBackgroundColor("#090909"); } catch (e) { /* versao antiga */ }
+  }
+  function $(id) { return document.getElementById(id); }
+  var MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro",
+    "Outubro", "Novembro", "Dezembro"];
+
+  function abrir() {
+    try {
+      var cru = /[#&]d=([\w-]+)/.exec(location.hash)[1].replace(/-/g, "+").replace(/_/g, "/");
+      var bytes = Uint8Array.from(atob(cru), function (c) { return c.charCodeAt(0); });
+      var p = JSON.parse(new TextDecoder().decode(bytes));
+      if (p.v !== 1 || !p.m.length) return null;
+      return {velho: !!p.e, meses: p.m.map(function (m) {
+        return {mes: m[0], lido: m[1], conjunto: m[2], liquido: m[3], faturado: m[4], devolucoes: m[5],
+          base: m[6], gabriel: m[7], abatidas: !!m[8], vendedores: m[9]};
+      })};
+    } catch (e) { return null; }
+  }
+  function reais(v) {
+    return (v < 0 ? "− " : "") + "R$ " + Math.abs(v).toLocaleString("pt-BR",
+      {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  }
+  function criar(tag, texto) { var e = document.createElement(tag); if (texto) e.textContent = texto; return e; }
+
+  var dados = abrir(), qual = 0, orb = null;
+  if (!dados) $("fora").hidden = false; else { $("tudo").hidden = false; desenhar(); }
+
+  function desenhar() {
+    var m = dados.meses[qual], partes = m.mes.split("-");
+    $("mes").textContent = MESES[partes[1] - 1] + " de " + partes[0];
+    $("antes").disabled = qual >= dados.meses.length - 1;
+    $("depois").disabled = qual === 0;
+    var valor = reais(m.liquido), corte = valor.length - 3;
+    $("liquido").textContent = valor.slice(0, corte);
+    $("liquido").appendChild(criar("small", valor.slice(corte)));
+    $("faturado").textContent = reais(m.faturado);
+    $("devolucoes").textContent = reais(m.devolucoes);
+    $("conjunto").textContent = m.conjunto;
+    $("base").textContent = reais(m.base);
+    $("gabriel").textContent = reais(m.gabriel);
+    $("pecas").hidden = m.abatidas;
+    $("velho").hidden = !(dados.velho && qual === 0);
+    var lido = m.lido.split("T"), dia = lido[0].split("-");
+    $("lido").textContent = "Fechamento lido em " + dia[2] + "/" + dia[1] + " às " + lido[1];
+    var maior = Math.max.apply(null, m.vendedores.map(function (v) { return v[1]; }).concat(1));
+    $("vendedores").textContent = "";
+    m.vendedores.forEach(function (v) {
+      var bloco = criar("div"), linha = criar("div"), barra = criar("i");
+      bloco.className = "vendedor";
+      linha.appendChild(criar("span", v[0])); linha.appendChild(criar("b", reais(v[1])));
+      barra.style.width = Math.max(0, v[1] / maior * 100) + "%";
+      bloco.appendChild(linha); bloco.appendChild(barra);
+      $("vendedores").appendChild(bloco);
+    });
+    if (orb) orb.pulsar(0.7);
+  }
+  $("antes").onclick = function () { qual++; desenhar(); };
+  $("depois").onclick = function () { qual--; desenhar(); };
+  $("palco").onclick = function () { if (orb) orb.pulsar(1); };
+
+  // new Function: navegador sem import() daria erro de sintaxe na pagina toda
+  function semOrb() { $("palco").classList.add("sem-webgl"); }
+  try {
+    new Function("return import('./console_orb.js')")().then(function (modulo) {
+      orb = modulo.ligarOrb($("orb"));
+      if (orb) orb.pulsar(1); else semOrb();
+    }).catch(semOrb);
+  } catch (e) { semOrb(); }
+})();
+</script>
+</body>
+</html>
