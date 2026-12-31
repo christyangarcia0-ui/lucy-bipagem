@@ -49,11 +49,6 @@
   dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0;
     border-bottom: 1px solid var(--linha); }
   dt { color: var(--fraco); } dd { white-space: nowrap; font-weight: 600; }
-  .vendedor { padding: 11px 0 0; }
-  .vendedor div { display: flex; justify-content: space-between; gap: 16px; }
-  .vendedor span { color: var(--fraco); }
-  .vendedor b { font-weight: 600; white-space: nowrap; }
-  .vendedor i { display: block; height: 6px; margin-top: 7px; border-radius: 3px; background: var(--roxo); min-width: 3px; }
   .aviso { margin-top: 16px; padding: 12px 14px; border-radius: 10px; font-size: 15px;
     background: rgba(255, 196, 107, .12); color: var(--alerta); }
   .rodape { margin-top: 24px; text-align: center; color: var(--fraco); font-size: 14px; }
@@ -76,7 +71,6 @@
       <div><dt>Faturado</dt><dd id="faturado"></dd></div>
       <div><dt>Devoluções</dt><dd id="devolucoes"></dd></div>
     </dl>
-    <h2>Líquido por vendedor</h2><div id="vendedores"></div>
     <h2>Base de comissão</h2>
     <dl><div><dt>Bicicletas</dt><dd id="base"></dd></div>
       <div><dt>Peças/Acessórios</dt><dd id="gabriel"></dd></div></dl>
@@ -103,8 +97,8 @@
       var p = JSON.parse(new TextDecoder().decode(bytes));
       if (p.v !== 1 || !p.m.length) return null;
       return {velho: !!p.e, meses: p.m.map(function (m) {
-        return {mes: m[0], lido: m[1], conjunto: m[2], liquido: m[3], faturado: m[4], devolucoes: m[5],
-          base: m[6], gabriel: m[7], abatidas: !!m[8], vendedores: m[9]};
+        return {mes: m[0], lido: m[1], liquido: m[3], faturado: m[4], devolucoes: m[5],
+          base: m[6], gabriel: m[7], abatidas: !!m[8]};
       })};
     } catch (e) { return null; }
   }
@@ -133,16 +127,6 @@
     $("velho").hidden = !(dados.velho && qual === 0);
     var lido = m.lido.split("T"), dia = lido[0].split("-");
     $("lido").textContent = "Fechamento lido em " + dia[2] + "/" + dia[1] + " às " + lido[1];
-    var maior = Math.max.apply(null, m.vendedores.map(function (v) { return v[1]; }).concat(1));
-    $("vendedores").textContent = "";
-    m.vendedores.forEach(function (v) {
-      var bloco = criar("div"), linha = criar("div"), barra = criar("i");
-      bloco.className = "vendedor";
-      linha.appendChild(criar("span", v[0])); linha.appendChild(criar("b", reais(v[1])));
-      barra.style.width = Math.max(0, v[1] / maior * 100) + "%";
-      bloco.appendChild(linha); bloco.appendChild(barra);
-      $("vendedores").appendChild(bloco);
-    });
     if (orb) orb.pulsar(0.7);
   }
   $("antes").onclick = function () { qual++; desenhar(); };
